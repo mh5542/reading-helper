@@ -1,0 +1,6 @@
+{
+  "name": "MCQ Trainer",
+  "description": "Offline-first bilingual MCQ library, flashcard memorizer, voice-guided practice, and timed exam simulator with 10 switchable UI themes and persistent session recovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

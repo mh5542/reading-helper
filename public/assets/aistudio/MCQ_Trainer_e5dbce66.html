@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MCQ Trainer</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Hind+Siliguri:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f5f7f8;--sf:#fff;--ink:#0f1b24;--mut:#62717d;--ln:#e3e8eb;--pri:#0f766e;--on:#fff;--tint:#e3f3f0;--ok:#15803d;--okb:#e2f5e9;--bad:#b42318;--badb:#fdeae8;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b1117;--sf:#141c24;--ink:#e8eef2;--mut:#8c9ca8;--ln:#26323d;--pri:#2dd4bf;--on:#04201c;--tint:#12332f;--ok:#5fdc92;--okb:#10351f;--bad:#ff8c80;--badb:#43201c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0b1117;--sf:#141c24;--ink:#e8eef2;--mut:#8c9ca8;--ln:#26323d;--pri:#2dd4bf;--on:#04201c;--tint:#12332f;--ok:#5fdc92;--okb:#10351f;--bad:#ff8c80;--badb:#43201c;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,"Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif;-webkit-tap-highlight-color:transparent;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:30}
+main{max-width:600px;margin:0 auto;padding:14px 16px 96px}
+button,input,select,textarea{font:inherit;color:inherit}
+.ic{width:20px;height:20px;flex:none}
+.brand{font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--pri)}
+h1{font-size:28px;line-height:1.15;margin:6px 0 4px;letter-spacing:-.02em}
+h3{font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.08em;margin:26px 0 10px}
+.sub,.note{color:var(--mut);font-size:14px}
+.note{margin:8px 0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--ln);background:var(--sf);border-radius:12px;padding:12px 16px;font-weight:600;cursor:pointer;min-height:48px}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:var(--on)}
+.btn.blk{display:flex;width:100%;margin-top:10px}
+.btn.dng{color:var(--bad)}
+.btn:disabled{opacity:.4}
+.srcrow{display:flex;gap:10px;margin-bottom:6px}.grow{flex:1}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:14px;cursor:pointer;box-shadow:0 1px 2px rgba(15,27,36,.05)}
+.tile.wide{grid-column:span 2;flex-direction:row;align-items:center;gap:12px}
+.tile.dim{opacity:.55}
+.tx{display:flex;flex-direction:column}.tx b{font-size:15px;font-weight:600}.tx small{color:var(--mut);font-size:13px}
+.ti{width:40px;height:40px;border-radius:12px;background:var(--tint);color:var(--pri);display:grid;place-items:center;margin-bottom:10px}
+.wide .ti{margin:0}
+.item{display:flex;align-items:center;gap:12px;width:100%;background:var(--sf);border:1px solid var(--ln);border-radius:14px;padding:12px 14px;margin-bottom:8px;cursor:pointer;text-align:left}
+.item .it{flex:1;min-width:0}.item b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .ic{color:var(--mut)}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:16px;margin:12px 0}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:12px}.tt{flex:1;font-weight:600;font-size:17px}
+.ib{width:44px;height:44px;border-radius:12px;border:1px solid var(--ln);background:var(--sf);display:grid;place-items:center;cursor:pointer}
+.ib.on{background:var(--tint);color:var(--pri);border-color:var(--pri)}
+.pill{font-size:13px;font-weight:600;background:var(--tint);color:var(--pri);border-radius:20px;padding:4px 11px;white-space:nowrap}
+.bar{height:6px;background:var(--ln);border-radius:4px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--pri);border-radius:4px}
+.q{font-size:20px;font-weight:600;line-height:1.5;margin:6px 0 4px}
+.opt{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--ln);background:var(--sf);border-radius:14px;padding:13px 14px;margin:8px 0;cursor:pointer;font-size:17px}
+.opt i{flex:none;width:28px;height:28px;border-radius:8px;background:var(--bg);border:1px solid var(--ln);display:grid;place-items:center;font:600 13px Inter,sans-serif}
+.opt.ok{border-color:var(--ok);background:var(--okb)}.opt.bad{border-color:var(--bad);background:var(--badb)}.opt.sel{border-color:var(--pri);box-shadow:0 0 0 1px var(--pri)}
+.fb{border-radius:14px;padding:14px;margin:12px 0;font-weight:600}.fb.ok{background:var(--okb);color:var(--ok)}.fb.bad{background:var(--badb);color:var(--bad)}
+.exp{background:var(--tint);color:var(--ink);border-radius:10px;padding:10px 12px;margin-top:10px;font-size:15px;font-weight:400}
+.seg{display:flex;background:var(--ln);border-radius:12px;padding:3px;gap:3px;margin:10px 0}.seg button{flex:1;border:0;background:none;border-radius:10px;padding:10px 4px;font-weight:600;font-size:14px;cursor:pointer;color:var(--mut)}.seg button.on{background:var(--sf);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.chip{border:1px solid var(--ln);background:var(--sf);border-radius:20px;padding:8px 14px;margin:0 6px 8px 0;cursor:pointer;font-weight:500}.chip.on{background:var(--pri);color:var(--on);border-color:var(--pri)}
+.pals{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.pal{width:36px;height:36px;border-radius:9px;border:1px solid var(--ln);background:var(--sf);cursor:pointer;font-weight:600;font-size:13px}.pal.done{background:var(--tint);border-color:var(--pri)}.pal.cur{outline:2px solid var(--pri)}
+input,textarea,select{width:100%;border:1px solid var(--ln);background:var(--sf);border-radius:12px;padding:12px;margin:6px 0}
+input[type=file]{display:none}
+textarea{min-height:130px}
+.l{display:block;font-size:13px;font-weight:600;color:var(--mut);margin-top:8px}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--sf);border-top:1px solid var(--ln);display:flex;padding-bottom:env(safe-area-inset-bottom,0px);z-index:20}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:none;padding:10px 4px 8px;font-size:12px;font-weight:600;color:var(--mut);cursor:pointer}nav button.on{color:var(--pri)}
+.big{font-size:48px;font-weight:700;text-align:center;letter-spacing:-.03em}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin-top:8px}.stats b{display:block;font-size:20px}.stats small{color:var(--mut)}
+.empty{text-align:center;color:var(--mut);padding:30px 16px}
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;margin:8px 0 0;color:var(--mut)}.crumb{border:0;background:none;padding:2px 4px;color:var(--pri);font-weight:600;cursor:pointer;font-size:14px}
+.shw{position:fixed;inset:0;background:rgba(8,14,20,.55);z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--bg);width:100%;max-width:600px;max-height:88%;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px))}
+pre{background:var(--sf);border:1px solid var(--ln);border-radius:12px;padding:12px;overflow-x:auto;font:13px/1.5 ui-monospace,Menlo,monospace;margin:8px 0}
+a.btn{text-decoration:none;color:inherit}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+var KEY="mcq_db_v1",db={qs:[]},S={v:"lib",path:[]},T=null,auto=true,STAT=["n","c","r","w","m"];
+var IC={back:'<path d="M15 6l-6 6 6 6"/>',chev:'<path d="M9 6l6 6-6 6"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',file:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',plus:'<path d="M12 5v14M5 12h14"/>',cards:'<rect x="3" y="7" width="14" height="13" rx="2"/><path d="M7 4h12a2 2 0 0 1 2 2v11"/>',list:'<path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/>',spark:'<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',timer:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',archive:'<path d="M4 4h16v4H4z"/><path d="M5 8v12h14V8M10 12h4"/>',vol:'<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6"/>',check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>'};
+function ic(n){return'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+IC[n]+"</svg>"}
+function load(){try{var r=localStorage.getItem(KEY);if(r)db=JSON.parse(r)}catch(e){}
+if(!db.qs)db={qs:[]};
+var SMP=["‘বিদ্যালয়’ শব্দের সন্ধি বিচ্ছেদ কোনটি?","বাংলাদেশের জাতীয় ফুল কোনটি?","৫০ এর ২০% কত?","Synonym of ‘Rapid’ is -","কম্পিউটারের মস্তিষ্ক কোনটি?"];
+db.qs=db.qs.filter(function(q){return SMP.indexOf(q.q)<0});db.qs.forEach(function(q){if(!q.p)q.p=[q.s,q.t]})}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}}
+function $(s){return document.querySelector(s)}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function shuf(a){a=a.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t=a[i];a[i]=a[j];a[j]=t}return a}
+function order(l){return shuf(l.filter(function(q){return!q.n})).concat(shuf(l.filter(function(q){return q.n})))}
+var LB=["ক","খ","গ","ঘ","ঙ","চ"],AB="ABCDEF";
+function say(t){try{var u=new SpeechSynthesisUtterance(t);u.lang="bn-BD";u.rate=.9;var v=speechSynthesis.getVoices().filter(function(x){return/^bn/i.test(x.lang)})[0];if(v)u.voice=v;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
+function stop(){try{speechSynthesis.cancel()}catch(e){}}
+function sayQ(q){say(q.q+" । "+q.o.map(function(o,i){return LB[i]+"। "+o}).join(" । "))}
+function go(v){stop();clearInterval(T);S.v=v;draw();window.scrollTo(0,0)}
+function navb(){var f=["prac","exam","deck"].indexOf(S.v)>=0,a=S.v=="add"||S.v=="backup"?S.v:"lib",t=[["lib","folder","Library"],["add","plus","Import"],["backup","archive","Backup"]];
+$("#nav").style.display=f?"none":"flex";$("#nav").innerHTML=t.map(function(x){return`<button class="${a==x[0]?"on":""}" onclick="${x[0]=="lib"?"S.path=[];":""}go('${x[0]}')">${ic(x[1])}${x[2]}</button>`}).join("")}
+function draw(){navb();({lib:lib,prac:prac,exam:exam,xs:xs,res:res,mem:mem,deck:deck,add:add,backup:backup})[S.v]()}
+function bar(back,title,right){return`<div class="top"><button class="ib" onclick="${back}" aria-label="Back">${ic("back")}</button><div class="tt">${title}</div><div>${right||""}</div></div>`}
+function tile(i,t,s,on,c){return`<button class="tile ${c||""}" onclick="${on}"><span class="ti">${ic(i)}</span><span class="tx"><b>${t}</b><small>${s}</small></span></button>`}
+/* library */
+function inP(q){return S.path.every(function(x,i){return q.p[i]==x})}
+function scope(){return db.qs.filter(inP)}
+function cd(i){S.path=S.path.slice(0,i+1);draw();window.scrollTo(0,0)}
+function enter(b){S.path.push(b.dataset.k);draw();window.scrollTo(0,0)}
+function kids(){var m={},d=S.path.length;db.qs.forEach(function(q){if(!inP(q))return;var k=q.p[d];if(k===undefined)return;var o=m[k]||(m[k]={n:0,seen:0,deep:false});o.n++;if(q.n)o.seen++;if(q.p.length>d+1)o.deep=true});return m}
+function lib(){var m=kids(),ks=Object.keys(m),all=scope(),root=!S.path.length,h="";
+var nw=all.filter(function(q){return!q.n}).length,wr=all.filter(function(q){return q.w}).length;
+if(root)h+=`<div class="srcrow"><label class="btn pri grow">${ic("folder")}Source Folder<input type="file" webkitdirectory multiple onchange="pickF(this)"></label><label class="btn">${ic("archive")}ZIP<input type="file" accept=".zip,application/zip" onchange="pickF(this)"></label></div><div id="im" class="note"></div>`;
+h+=`<div class="top" style="margin:0"><div class="brand" style="flex:1">MCQ Trainer</div><button class="ib" onclick="info()" aria-label="JSON format and AI prompt">${ic("info")}</button></div><h1>${root?"Library":esc(S.path[S.path.length-1])}</h1><div class="sub">${all.length} questions${ks.length?" · "+ks.length+(ks.length>1?" folders":" folder"):""}</div>`;
+if(!root)h+=`<div class="crumbs"><button class="crumb" onclick="cd(-1)">Library</button>`+S.path.map(function(x,i){return`<span>›</span><button class="crumb" onclick="cd(${i})">${esc(x)}</button>`}).join("")+"</div>";
+if(all.length){h+=`<h3>Study</h3><div class="grid2">`+
+tile("spark","New Questions",nw+" unseen","startP('new')",nw?"":"dim")+
+tile("cards","Memorize","Recall without looking","go('mem')")+
+tile("list","MCQ Type","Listen and choose","startP('all')")+
+tile("alert","Wrong Questions",wr+" to review","startP('w')",wr?"":"dim")+
+tile("timer","Take an Exam","Full test · Random · By category","openX()","wide")+"</div>"}
+else if(root)h+=`<div class="card empty">Your library is empty.<br>Tap <b>Source Folder</b> above to import your question folders.</div>`;
+else h+=`<div class="card empty">No questions here.</div>`;
+if(ks.length){h+="<h3>Folders</h3>"+ks.map(function(k){var o=m[k];return`<button class="item" data-k="${esc(k)}" onclick="enter(this)">${ic(o.deep?"folder":"file")}<span class="it"><b>${esc(k)}</b><div class="bar"><i style="width:${Math.round(o.seen/o.n*100)}%"></i></div></span><span class="sub">${o.n}</span>${ic("chev")}</button>`}).join("")}
+if(!root&&all.length)h+=`<button class="btn blk dng" onclick="delP(this)">${ic("trash")}Remove questions in this folder</button>`;
+$("#app").innerHTML=h}
+function delP(b){if(!b.dataset.s){b.dataset.s=1;b.lastChild.textContent="Tap again to confirm";return}
+db.qs=db.qs.filter(function(q){return!inP(q)});save();while(S.path.length&&!scope().length)S.path.pop();go("lib")}
+/* MCQ practice */
+var MT={all:"MCQ Type",new:"New Questions",w:"Wrong Questions"};
+function startP(m){S.mode=m;go("prac")}
+function prac(){var l=scope();if(S.mode=="new")l=l.filter(function(q){return!q.n});else if(S.mode=="w")l=l.filter(function(q){return q.w});
+if(!l.length){$("#app").innerHTML=bar("go('lib')",MT[S.mode])+`<div class="card empty">${S.mode=="w"?"No wrong questions here. Nice work!":S.mode=="new"?"You have seen every question in this folder.":"No questions here."}</div>`;return}
+S.p={l:order(l),i:0,ok:0,done:false};pq()}
+function pq(){var p=S.p;
+if(p.i>=p.l.length){$("#app").innerHTML=bar("go('lib')",MT[S.mode])+`<div class="card"><div class="big">${p.ok}/${p.l.length}</div><p class="sub" style="text-align:center">Session complete</p><button class="btn pri blk" onclick="go('lib')">Back to Library</button></div>`;return}
+var q=p.l[p.i];p.done=false;
+var h=bar("go('lib')",MT[S.mode],`<span class="pill">${p.ok} correct</span>`)+`<div class="sub">Question ${p.i+1} of ${p.l.length}</div><div class="bar"><i style="width:${p.i/p.l.length*100}%"></i></div><div class="card"><div class="sub">${esc(q.p.join(" › "))}</div><div class="q">${esc(q.q)}</div><div class="srcrow" style="margin:10px 0 0"><button class="ib" onclick="sayQ(S.p.l[S.p.i])" aria-label="Listen">${ic("vol")}</button><button class="ib ${auto?"on":""}" id="au" onclick="auto=!auto;this.classList.toggle('on');stop()" aria-label="Auto read">A</button></div></div>`;
+q.o.forEach(function(o,i){h+=`<button class="opt" onclick="pick(${i})"><i>${AB[i]}</i><span>${esc(o)}</span></button>`});
+$("#app").innerHTML=h+'<div id="fb"></div>';if(auto)setTimeout(function(){sayQ(q)},250)}
+function pick(i){var p=S.p;if(p.done)return;p.done=true;var q=p.l[p.i],ok=i==q.a,bs=document.querySelectorAll(".opt");
+bs[q.a].classList.add("ok");if(!ok)bs[i].classList.add("bad");
+q.n=1;q.c=(q.c||0)+1;if(ok){p.ok++;q.r=(q.r||0)+1;q.w=0}else q.w=1;save();
+$("#fb").innerHTML=`<div class="fb ${ok?"ok":"bad"}">${ok?"Correct":"Incorrect · Answer: "+AB[q.a]+") "+esc(q.o[q.a])}${q.e?`<div class="exp">${esc(q.e)}</div>`:""}</div><button class="btn pri blk" onclick="S.p.i++;pq();window.scrollTo(0,0)">${p.i<p.l.length-1?"Next question":"Finish"}</button>`;
+$("#fb").scrollIntoView({behavior:"smooth",block:"nearest"});if(auto)say(ok?"সঠিক। "+(q.e||""):"ভুল। সঠিক উত্তর "+q.o[q.a]+"। "+(q.e||""))}
+/* memorize */
+function mem(){var all=scope(),c=function(f){return all.filter(f).length};
+$("#app").innerHTML=bar("go('lib')","Memorize")+`<p class="sub">Read the question, recall the answer, then reveal it and mark whether you know it. Cards you mark stay in their own deck so you can come back to them.</p><div class="grid2">`+
+tile("spark","Unseen cards",c(function(q){return q.m==null})+" cards","startD('u')")+tile("alert","Not memorized",c(function(q){return q.m===0})+" cards","startD('n')")+tile("check","Memorized",c(function(q){return q.m===1})+" cards","startD('m')")+tile("cards","All cards",all.length+" cards","startD('a')")+"</div>"}
+function startD(f){var l=scope().filter(function(q){return f=="u"?q.m==null:f=="n"?q.m===0:f=="m"?q.m===1:true});
+if(!l.length){$("#app").innerHTML=bar("go('mem')","Memorize")+`<div class="card empty">No cards in this deck yet.</div>`;S.v="mem";return}
+l=f=="a"?shuf(l.filter(function(q){return q.m==null})).concat(shuf(l.filter(function(q){return q.m===0})),shuf(l.filter(function(q){return q.m===1}))):shuf(l);
+S.dk={l:l,i:0,y:0,n:0,s:false};go("deck")}
+function deck(){var d=S.dk;
+if(d.i>=d.l.length){$("#app").innerHTML=bar("go('mem')","Memorize")+`<div class="card"><div class="stats"><div><b>${d.y}</b><small>Memorized</small></div><div><b>${d.n}</b><small>Not yet</small></div><div><b>${d.l.length}</b><small>Cards</small></div></div><button class="btn pri blk" onclick="go('mem')">Back to Memorize</button><button class="btn blk" onclick="go('lib')">Library</button></div>`;return}
+var q=d.l[d.i],st=q.m===1?"Memorized":q.m===0?"Not memorized":"Unseen";d.s=false;
+$("#app").innerHTML=bar("go('mem')","Memorize",`<span class="pill">${d.i+1} / ${d.l.length}</span>`)+`<div class="bar"><i style="width:${d.i/d.l.length*100}%"></i></div><div class="card"><div class="sub">${esc(q.p.join(" › "))} · ${st}</div><div class="q">${esc(q.q)}</div><div id="ans"></div></div><div id="mb"><button class="btn pri blk" onclick="showA()">Show answer</button></div>`;
+if(auto)setTimeout(function(){say(q.q)},250)}
+function showA(){var q=S.dk.l[S.dk.i];$("#ans").innerHTML=`<div class="fb ok">${AB[q.a]}) ${esc(q.o[q.a])}${q.e?`<div class="exp">${esc(q.e)}</div>`:""}</div>`;
+$("#mb").innerHTML=`<div class="grid2"><button class="btn dng" onclick="rate(0)">Not memorized</button><button class="btn pri" onclick="rate(1)">Memorized</button></div>`;if(auto)say(q.o[q.a]+"। "+(q.e||""))}
+function rate(k){var d=S.dk,q=d.l[d.i];q.m=k;save();k?d.y++:d.n++;d.i++;deck();window.scrollTo(0,0)}
+/* exam */
+function openX(){S.xs={mode:"full",cats:[],n:Math.min(20,scope().length),t:"",g:0.25};go("xs")}
+function setM(m){var x=S.xs;x.mode=m;if(m=="rand"&&!+x.n)x.n=Math.min(20,scope().length);if(m=="cat")x.n="";draw()}
+function tg(b){var c=S.xs.cats,k=b.dataset.k,i=c.indexOf(k);if(i<0)c.push(k);else c.splice(i,1);draw()}
+function xs(){var x=S.xs,all=scope(),m=kids(),ks=Object.keys(m),h=bar("go('lib')","Exam");
+h+=`<div class="seg">${[["full","Full test"],["rand","Random"],["cat","By category"]].map(function(t){return`<button class="${x.mode==t[0]?"on":""}" onclick="setM('${t[0]}')">${t[1]}</button>`}).join("")}</div><div class="card">`;
+if(x.mode=="full")h+=`<b>All ${all.length} questions</b><div class="sub">Every question in ${S.path.length?esc(S.path[S.path.length-1]):"your library"}, in random order.</div>`;
+if(x.mode=="rand")h+=`<b>Random questions</b><div class="sub">A random selection from ${all.length} questions.</div><label class="l">Number of questions</label><input type="number" min="1" inputmode="numeric" value="${x.n}" onchange="S.xs.n=this.value">`;
+if(x.mode=="cat"){h+=`<b>Choose categories</b><div class="sub" style="margin-bottom:10px">${ks.length?"Pick one or more folders to draw questions from.":"This folder has no sub-folders."}</div>`+ks.map(function(k){return`<button class="chip ${x.cats.indexOf(k)>=0?"on":""}" data-k="${esc(k)}" onclick="tg(this)">${esc(k)} · ${m[k].n}</button>`}).join("")+`<label class="l">Number of questions (blank = all selected)</label><input type="number" min="1" inputmode="numeric" value="${x.n}" onchange="S.xs.n=this.value">`}
+h+=`<label class="l">Time limit (minutes, blank = 1 per question)</label><input type="number" min="1" inputmode="numeric" placeholder="Auto" value="${x.t}" onchange="S.xs.t=this.value"><label class="l">Negative mark per wrong answer</label><input type="number" step="0.05" min="0" inputmode="decimal" value="${x.g}" onchange="S.xs.g=this.value"></div><div id="xm" class="note"></div><button class="btn pri blk" onclick="startX()">Start exam</button>`;
+$("#app").innerHTML=h}
+function startX(){var x=S.xs,pool=scope(),d=S.path.length,m=$("#xm");
+if(x.mode=="cat"){if(!x.cats.length){m.textContent="Select at least one category.";return}pool=pool.filter(function(q){return x.cats.indexOf(q.p[d])>=0})}
+pool=shuf(pool);var n=+x.n;if(x.mode!="full"&&n>0)pool=pool.slice(0,n);
+if(!pool.length){m.textContent="No questions available.";return}
+S.ex={l:pool,a:pool.map(function(){return-1}),i:0,end:Date.now()+(+x.t||pool.length)*60000,g:+x.g||0};go("exam")}
+function exam(){var e=S.ex;if(!e)return go("lib");var q=e.l[e.i],a=e.a;
+var h=bar("go('lib')","Question "+(e.i+1)+" / "+e.l.length,'<span class="pill" id="tm"></span>')+`<div class="pals">${e.l.map(function(_,i){return`<button class="pal ${a[i]>=0?"done":""} ${i==e.i?"cur":""}" onclick="S.ex.i=${i};draw()">${i+1}</button>`}).join("")}</div><div class="card"><div class="q">${esc(q.q)}</div></div>`;
+q.o.forEach(function(o,i){h+=`<button class="opt ${a[e.i]==i?"sel":""}" onclick="S.ex.a[S.ex.i]=${i};draw()"><i>${AB[i]}</i><span>${esc(o)}</span></button>`});
+h+=`<div class="grid2" style="margin-top:12px"><button class="btn" ${e.i?"":"disabled"} onclick="S.ex.i--;draw()">Previous</button><button class="btn" ${e.i<e.l.length-1?"":"disabled"} onclick="S.ex.i++;draw()">Next</button></div><button class="btn pri blk" onclick="finish()">Submit exam</button>`;
+$("#app").innerHTML=h;clearInterval(T);function tick(){var s=Math.max(0,Math.round((e.end-Date.now())/1000)),el=$("#tm");if(el)el.textContent=Math.floor(s/60)+":"+("0"+s%60).slice(-2);if(s<=0){clearInterval(T);finish()}}tick();T=setInterval(tick,1000)}
+function finish(){clearInterval(T);var e=S.ex,r=0,w=0;e.l.forEach(function(q,i){if(e.a[i]<0)return;q.n=1;q.c=(q.c||0)+1;if(e.a[i]==q.a){r++;q.r=(q.r||0)+1;q.w=0}else{w++;q.w=1}});save();e.r=r;e.w=w;go("res")}
+function res(){var e=S.ex,sc=Math.round((e.r-e.w*e.g)*100)/100,sk=e.l.length-e.r-e.w;
+var h=bar("go('lib')","Result")+`<div class="card"><div class="big">${sc}<span class="sub"> / ${e.l.length}</span></div><div class="stats"><div><b style="color:var(--ok)">${e.r}</b><small>Correct</small></div><div><b style="color:var(--bad)">${e.w}</b><small>Wrong</small></div><div><b>${sk}</b><small>Skipped</small></div></div></div><h3>Review</h3>`;
+e.l.forEach(function(q,i){var a=e.a[i],ok=a==q.a;h+=`<div class="card"><div class="sub">Question ${i+1}</div><b>${esc(q.q)}</b><div style="color:var(--${ok?"ok":"bad"});margin-top:6px">Your answer: ${a<0?"Skipped":esc(q.o[a])}</div>${ok?"":`<div>Correct: ${esc(q.o[q.a])}</div>`}${q.e?`<div class="exp">${esc(q.e)}</div>`:""}</div>`});
+$("#app").innerHTML=h+`<button class="btn pri blk" onclick="go('lib')">Back to Library</button>`}
+/* ai json helper */
+var SAMPLE='[\n  {\n    "question": "প্রশ্ন এখানে?",\n    "options": ["ক", "খ", "গ", "ঘ"],\n    "answer": 0,\n    "explanation": "সংক্ষিপ্ত ব্যাখ্যা"\n  }\n]';
+function closeI(){var o=$("#sh");if(o)o.remove()}
+function info(){closeI();var o=document.createElement("div");o.id="sh";o.className="shw";o.onclick=function(e){if(e.target==o)closeI()};
+o.innerHTML=`<div class="sheet"><div class="top"><div class="tt">Create JSON with AI</div><button class="ib" onclick="closeI()" aria-label="Close">${ic("x")}</button></div><p class="sub">Copy the prompt, give it to any AI together with your PDF or book-page photos, then save the answer as a .json file inside your folder.</p><button class="btn pri blk" onclick="cp(PROMPT,this)">${ic("file")}Copy prompt</button><button class="btn blk" onclick="cp(SAMPLE,this)">${ic("list")}Copy JSON format only</button><h3>Open an AI</h3><div class="grid2"><a class="btn" target="_blank" rel="noopener" href="https://claude.ai/new?q=${encodeURIComponent(PROMPT)}">Claude</a><a class="btn" target="_blank" rel="noopener" href="https://chatgpt.com/">ChatGPT</a></div><a class="btn blk" target="_blank" rel="noopener" href="https://gemini.google.com/app">Gemini</a><h3>JSON format</h3><pre>${esc(SAMPLE)}</pre><p class="sub"><b>answer</b> is the position of the correct option, counting from 0 (0 = first, 1 = second, 2 = third, 3 = fourth). Use one file per topic and name it after the topic, for example Bangla/Grammar/Sandhi.json.</p></div>`;document.body.appendChild(o)}
+/* import */
+var PROMPT="এই ছবি/পাতা থেকে সব MCQ বের করো। প্রতিটির জন্য question (প্রশ্ন), options (৪টি অপশনের তালিকা), answer (সঠিক অপশনের নম্বর, ০ থেকে শুরু) এবং explanation (সংক্ষিপ্ত ব্যাখ্যা) দাও। শুধু JSON array আউটপুট দাও, অন্য কিছু নয়। বইয়ে উত্তর না থাকলে নিজে সমাধান করে দিয়ো। উদাহরণ: [{\"question\":\"...\",\"options\":[\"ক\",\"খ\",\"গ\",\"ঘ\"],\"answer\":0,\"explanation\":\"...\"}]";
+function add(){$("#app").innerHTML=bar("go('lib')","Import",`<button class="ib" onclick="info()" aria-label="JSON format and AI prompt">${ic("info")}</button>`)+`<div class="card"><b>Import from your folders</b><p class="sub">Folder and file names become the categories automatically, for example Bangla/Grammar/Sandhi.json. Importing the same file again updates its questions and keeps your progress.</p>
+<label class="btn pri blk">${ic("folder")}Source Folder<input type="file" webkitdirectory multiple onchange="pickF(this)"></label>
+<label class="btn blk">${ic("archive")}Choose a ZIP file<input type="file" accept=".zip,application/zip" onchange="pickF(this)"></label>
+<label class="btn blk">${ic("file")}Choose JSON files<input type="file" accept=".json,application/json" multiple onchange="pickF(this)"></label><div id="im" class="note"></div></div>
+<div class="card sub"><b style="color:var(--ink)">Which one should I use?</b><br>Computer or iPhone: pick the folder directly. Android: if the folder picker does not work, zip the main folder and choose the ZIP. Or put the path in the file name, like <b>Bangla__Grammar__Sandhi.json</b>, and select many JSON files at once.</div>
+<div class="card"><b>Paste JSON</b><input id="pl" type="text" placeholder="Folder, e.g. Bangla/Grammar/Sandhi"><textarea id="js" placeholder='[ {"question":"...","options":[...],"answer":0} ]'></textarea><button class="btn pri blk" onclick="imp()">Save questions</button><div id="ms" class="note"></div><button class="btn blk" onclick="cp(PROMPT,this)">Copy the AI prompt</button></div>`}
+function cp(t,b){try{navigator.clipboard.writeText(t).then(function(){b.textContent="Copied"},function(){fb(t)})}catch(e){fb(t)}}
+function fb(t){var a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy")}catch(e){}a.remove()}
+function norm(x){if(!x||typeof x!="object")return x;var y=Object.assign({},x);y.q=y.q||y.question;y.o=y.o||y.options;if(y.a==null)y.a=y.answer;y.e=y.e||y.explanation||"";y.s=y.s||y.subject;y.t=y.t||y.topic;
+if(typeof y.a=="string"&&Array.isArray(y.o)){var v=y.a.trim(),i=y.o.indexOf(v);if(i<0&&/^\d+$/.test(v))i=+v;if(i<0&&v.length==1){i=["ক","খ","গ","ঘ"].indexOf(v);if(i<0)i="abcd".indexOf(v.toLowerCase())}y.a=i<0?v:i}
+return y}
+function merge(arr,base){var seen={},c=0,sk=0;db.qs.forEach(function(q){seen[q.p.join("/")+"|"+q.q]=1});
+arr.forEach(function(x){x=norm(x);if(!x||!x.q||!Array.isArray(x.o)||x.o.length<2||typeof x.a!="number"||x.a<0||x.a>=x.o.length){sk++;return}
+var p=base&&base.length?base:(x.p&&x.p.length?x.p:[String(x.s||"General").trim(),String(x.t||"Misc").trim()]),k=p.join("/")+"|"+x.q;if(seen[k]){sk++;return}seen[k]=1;
+var o={id:Date.now()+Math.random(),p:p,s:p[0],t:p[p.length-1],q:String(x.q),o:x.o.map(String),a:x.a,e:x.e||""};STAT.forEach(function(f){if(x[f]!=null)o[f]=x[f]});db.qs.push(o);c++});save();return[c,sk]}
+function importItems(items){var ok=0,qn=0,sk=0,bad=[];
+items.forEach(function(it){try{var a=JSON.parse(it.text.replace(/^\uFEFF/,""));if(!Array.isArray(a))a=a.questions||[a];var key=it.p.join("/"),old={};
+db.qs=db.qs.filter(function(q){if(q.p.join("/")==key){old[q.q]=q;return false}return true});
+var r=merge(a.map(function(x){var y=Object.assign({},x),z=x&&old[x.q||x.question];if(z)STAT.forEach(function(f){if(z[f]!=null)y[f]=z[f]});return y}),it.p);ok++;qn+=r[0];sk+=r[1]}catch(e){bad.push(it.p.join("/"))}});
+save();return{ok:ok,qn:qn,sk:sk,bad:bad}}
+function msg(t){var e=$("#im");if(e)e.textContent=t}
+function fin(list){var items=list.map(function(x){return{p:x.n.replace(/\.json$/i,"").split("/").join("__").split("__").map(function(s){return s.trim()}).filter(Boolean),text:x.t}}).filter(function(x){return x.p.length});
+if(!items.length){msg("No JSON files found.");return}
+var r=importItems(items);if(S.v=="lib")draw();msg("Imported "+r.ok+" file(s): "+r.qn+" questions added or updated."+(r.sk?" Skipped "+r.sk+" with an invalid format.":"")+(r.bad.length?" Could not read: "+r.bad.join(", ")+".":""))}
+function pickF(inp){var fs=[].slice.call(inp.files);inp.value="";if(!fs.length)return;msg("Reading…");
+var z=fs.filter(function(f){return/\.zip$/i.test(f.name)});
+if(z.length){if(!window.JSZip){msg("The ZIP reader did not load. Check your connection.");return}
+Promise.all(z.map(function(f){return JSZip.loadAsync(f).then(function(zip){var ps=[];zip.forEach(function(rp,e){if(!e.dir&&/\.json$/i.test(rp)&&rp.indexOf("__MACOSX")<0)ps.push(e.async("string").then(function(t){return{n:rp,t:t}}))});return Promise.all(ps)})})).then(function(r){fin([].concat.apply([],r))},function(){msg("Could not read the ZIP file.")});return}
+Promise.all(fs.filter(function(f){return/\.json$/i.test(f.name)}).map(function(f){return f.text().then(function(t){return{n:f.webkitRelativePath||f.name,t:t}})})).then(fin,function(){msg("Could not read the files.")})}
+function imp(){var t=$("#js").value.trim().replace(/^```(json)?/i,"").replace(/```$/,"").trim(),m=$("#ms"),b=$("#pl").value.split("/").map(function(s){return s.trim()}).filter(Boolean);
+try{var a=JSON.parse(t);if(!Array.isArray(a))a=a.questions||[a];var r=merge(a,b);m.textContent=r[0]+" questions added"+(r[1]?", "+r[1]+" skipped (duplicate or invalid)":"")+".";$("#js").value=""}
+catch(e){m.textContent="Could not read the JSON. Make sure the whole list starts with [ and ends with ]."}}
+/* backup */
+function backup(){var n=db.qs.length,st=db.qs.filter(function(q){return q.n}).length,c=0,r=0;db.qs.forEach(function(q){c+=q.c||0;r+=q.r||0});
+$("#app").innerHTML=bar("go('lib')","Backup")+`<div class="card"><div class="stats"><div><b>${n}</b><small>Questions</small></div><div><b>${st}</b><small>Studied</small></div><div><b>${c?Math.round(r/c*100):0}%</b><small>Accuracy</small></div></div></div>
+<div class="card"><b>Save a copy</b><p class="sub">Your data lives in this browser. Copy a backup now and then and keep it somewhere safe, such as a notes app.</p><button class="btn pri blk" onclick="cp(JSON.stringify(db.qs),this)">Copy all data</button></div>
+<div class="card"><b>Restore</b><textarea id="bk" placeholder="Paste your backup here"></textarea><button class="btn pri blk" onclick="restore()">Restore</button><div id="bm" class="note"></div></div>`}
+function restore(){try{var a=JSON.parse($("#bk").value),r=merge(a);$("#bm").textContent=r[0]+" questions restored."}catch(e){$("#bm").textContent="Could not read that backup."}}
+load();try{speechSynthesis.getVoices()}catch(e){}draw();
+</script>
+</body>
+</html>
