@@ -9,6 +9,7 @@ import com.example.ai.CachedVoiceStats
 import com.example.audio.AudioFolderSyncManager
 import com.example.audio.AudioSyncResult
 import com.example.audio.BatchAudioDownloader
+import com.example.audio.BatchAudioScope
 import com.example.audio.BatchAudioTarget
 import com.example.audio.BatchDownloadState
 import com.example.audio.BatchVoiceMode
@@ -75,6 +76,13 @@ data class PracticeUiState(
     get() = questions.getOrNull(currentIndex)
 }
 
+enum class MemorizeAutoPhase {
+  IDLE,
+  READING_QUESTION,
+  WAITING_FOR_ANSWER,
+  READING_ANSWER,
+}
+
 data class MemorizeUiState(
   val filter: MemorizeFilter = MemorizeFilter.UNSEEN,
   val questions: List<McqQuestion> = emptyList(),
@@ -82,6 +90,10 @@ data class MemorizeUiState(
   val yesCount: Int = 0,
   val noCount: Int = 0,
   val answerShown: Boolean = false,
+  val autoReadActive: Boolean = false,
+  val autoWaitSeconds: Int = 4,
+  val autoPhase: MemorizeAutoPhase = MemorizeAutoPhase.IDLE,
+  val autoCountdownSeconds: Int = 0,
 ) {
   val isComplete: Boolean
     get() = questions.isNotEmpty() && currentIndex >= questions.size
@@ -111,14 +123,26 @@ data class MainUiState(
   val allQuestions: List<McqQuestion> = emptyList(),
   val currentTheme: AppThemeSpec = AppThemes.all.first(),
   val autoReadTts: Boolean = true,
+  val memorizeAutoRead: Boolean = false,
+  val memorizeAutoWaitSeconds: Int = 4,
   val voiceSettings: VoiceSettings = VoiceSettings(),
   val persistedSourceFolderUri: String = "",
   val isSyncingSourceFolder: Boolean = false,
+  val persistedDriveSourceUrl: String = "",
+  val isSyncingDriveSource: Boolean = false,
   val persistedAudioFolderUri: String = "",
   val isSyncingAudioFolder: Boolean = false,
+  val persistedDriveAudioUrl: String = "",
+  val isSyncingDriveAudio: Boolean = false,
+  val driveAudioSyncError: String? = null,
+  val onlineLibraryEnabled: Boolean = false,
+  val isOnlineDownloading: Boolean = false,
+  val isOnlineSyncing: Boolean = false,
+  val onlineLibraryStatusMessage: String? = null,
   val audioSyncResult: AudioSyncResult? = null,
   val audioSyncStatusMessage: String? = null,
   val syncedClipsByQuestionId: Map<Long, Int> = emptyMap(),
+  val syncedFlashcardClipsByQuestionId: Map<Long, Int> = emptyMap(),
   val practice: PracticeUiState? = null,
   val memorize: MemorizeUiState? = null,
   val examSetup: ExamSetupState = ExamSetupState(),
@@ -131,6 +155,7 @@ data class MainUiState(
   val batchTargets: List<BatchAudioTarget> = emptyList(),
   val selectedBatchTarget: BatchAudioTarget? = null,
   val selectedBatchMode: BatchVoiceMode = BatchVoiceMode.NATURAL_HD,
+  val selectedBatchScope: BatchAudioScope = BatchAudioScope.ALL_MCQ_AND_FLASHCARD,
   val showAppExitDialog: Boolean = false,
   val showSessionExitGuard: Boolean = false,
   val showDeleteFolderConfirm: Boolean = false,
@@ -216,6 +241,33 @@ data class MainUiState(
     val folderQuestions = audioScopedQuestions.filter { it.path.getOrNull(depth) == folderName }
     return syncedClipProgressFor(folderQuestions)
   }
+
+  fun syncedClipProgressForScope(
+    questions: List<McqQuestion>,
+    scope: BatchAudioScope = selectedBatchScope,
+  ): Pair<Int, Int> {
+    if (questions.isEmpty()) return 0 to 0
+    val totalClips = questions.size * scope.clipsPerQuestion
+    val syncedClips =
+      questions
+        .sumOf { q ->
+          val mcqCount = if (scope.includesMcq) (syncedClipsByQuestionId[q.id] ?: 0) else 0
+          val fcCount =
+            if (scope.includesFlashcard) (syncedFlashcardClipsByQuestionId[q.id] ?: 0) else 0
+          mcqCount + fcCount
+        }
+        .coerceAtMost(totalClips)
+    return syncedClips to totalClips
+  }
+
+  fun syncedClipProgressForChildFolderInScope(
+    folderName: String,
+    scope: BatchAudioScope = selectedBatchScope,
+  ): Pair<Int, Int> {
+    val depth = audioBrowserPath.size
+    val folderQuestions = audioScopedQuestions.filter { it.path.getOrNull(depth) == folderName }
+    return syncedClipProgressForScope(folderQuestions, scope)
+  }
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -227,23 +279,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val audioSyncManager =
     AudioFolderSyncManager(application, ttsHelper.aiVoiceEngine, ttsHelper)
 
+  private data class FolderLocationsSnapshot(
+    val sourceUri: String,
+    val audioUri: String,
+    val driveSourceUrl: String,
+    val driveAudioUrl: String,
+  )
+
   private data class PrefsSnapshot(
     val themeId: String,
     val autoRead: Boolean,
     val voiceSettings: VoiceSettings,
-    val sourceUri: String,
-    val audioUri: String,
+    val locations: FolderLocationsSnapshot,
+    val memorizeAutoRead: Boolean,
+    val memorizeAutoWaitSeconds: Int,
   )
+
+  private val folderUrisFlow =
+    combine(
+      repository.sourceFolderUri,
+      repository.audioFolderUri,
+      repository.driveSourceFolderUrl,
+      repository.driveAudioFolderUrl,
+    ) { sourceUri, audioUri, driveSourceUrl, driveAudioUrl ->
+      FolderLocationsSnapshot(
+        sourceUri = sourceUri,
+        audioUri = audioUri,
+        driveSourceUrl = driveSourceUrl,
+        driveAudioUrl = driveAudioUrl,
+      )
+    }
+
+  private val memorizePrefsFlow =
+    combine(
+      repository.memorizeAutoRead,
+      repository.memorizeAutoWaitSeconds,
+      repository.onlineLibraryEnabled,
+    ) { auto, wait, onlineEnabled ->
+      Triple(auto, wait, onlineEnabled)
+    }
 
   private val prefsFlow =
     combine(
       repository.selectedThemeId,
       repository.autoReadTts,
       repository.voiceSettings,
-      repository.sourceFolderUri,
-      repository.audioFolderUri,
-    ) { themeId, autoRead, voiceSettings, sourceUri, audioUri ->
-      PrefsSnapshot(themeId, autoRead, voiceSettings, sourceUri, audioUri)
+      folderUrisFlow,
+      memorizePrefsFlow,
+    ) { themeId, autoRead, voiceSettings, locations, memPrefs ->
+      PrefsSnapshot(
+        themeId = themeId,
+        autoRead = autoRead,
+        voiceSettings = voiceSettings,
+        locations = locations,
+        memorizeAutoRead = memPrefs.first,
+        memorizeAutoWaitSeconds = memPrefs.second,
+      ) to memPrefs.third
     }
 
   private val _uiState = MutableStateFlow(MainUiState())
@@ -253,14 +344,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.allQuestions,
         prefsFlow,
         repository.activeSession,
-      ) { state, questions, prefsSnap, sessionSnapshot ->
+      ) { state, questions, (prefsSnap, onlineEnabled), sessionSnapshot ->
         state.copy(
           allQuestions = questions,
           currentTheme = AppThemes.findById(prefsSnap.themeId),
           autoReadTts = prefsSnap.autoRead,
+          memorizeAutoRead = prefsSnap.memorizeAutoRead,
+          memorizeAutoWaitSeconds = prefsSnap.memorizeAutoWaitSeconds,
           voiceSettings = prefsSnap.voiceSettings,
-          persistedSourceFolderUri = prefsSnap.sourceUri,
-          persistedAudioFolderUri = prefsSnap.audioUri,
+          persistedSourceFolderUri = prefsSnap.locations.sourceUri,
+          persistedAudioFolderUri = prefsSnap.locations.audioUri,
+          persistedDriveSourceUrl = prefsSnap.locations.driveSourceUrl,
+          persistedDriveAudioUrl = prefsSnap.locations.driveAudioUrl,
+          onlineLibraryEnabled = onlineEnabled,
           pausedSession =
             if (sessionSnapshot != null && sessionSnapshot.isPausedInBackground) sessionSnapshot
             else null,
@@ -288,7 +384,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private var examTickerJob: Job? = null
   private var batchDownloadJob: Job? = null
   private var audioSyncJob: Job? = null
+  private var onlineSyncJob: Job? = null
+  private var memorizeAutoReadJob: Job? = null
   private var restoredOnLaunch = false
+  private var lastSyncedDriveAudioUrl: String? = null
+  private var lastDriveSyncedQuestionCount: Int = -1
 
   init {
     ttsHelper.onActiveKeyRotated = { nextKeyId ->
@@ -314,6 +414,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       }
     }
     viewModelScope.launch {
+      val onlineEnabled = repository.onlineLibraryEnabled.first()
+      val savedDriveSource = repository.driveSourceFolderUrl.first()
+      if (onlineEnabled) {
+        syncOnlineLibrary(silent = true)
+      } else if (savedDriveSource.isNotBlank()) {
+        refreshDriveSourceFolder(silent = true)
+      }
+    }
+    viewModelScope.launch {
       combine(
           repository.allQuestions,
           ttsHelper.aiVoiceEngine.cachedTextHashes,
@@ -327,20 +436,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (extTarget == null) questions
             else (questions + extTarget.questions).distinctBy { it.id }
           val counts = audioSyncManager.computeQuestionSyncedCounts(combined, hashes)
-          _uiState.update { it.copy(syncedClipsByQuestionId = counts) }
+          val fcCounts = audioSyncManager.computeFlashcardSyncedCounts(combined, hashes)
+          _uiState.update {
+            it.copy(
+              syncedClipsByQuestionId = counts,
+              syncedFlashcardClipsByQuestionId = fcCounts,
+            )
+          }
         }
     }
     viewModelScope.launch {
       // Auto-sync previously downloaded audio clips on app startup & whenever question set size changes
       var lastQuestionSignature = -1
-      combine(repository.allQuestions, repository.audioFolderUri) { qs, uri -> qs to uri }
-        .collect { (qs, _) ->
-          val sig = qs.size * 31 + qs.hashCode()
-          if (sig != lastQuestionSignature) {
-            lastQuestionSignature = sig
-            refreshAudioFolderSync(silent = true)
-          }
+      combine(
+        repository.allQuestions,
+        repository.audioFolderUri,
+        repository.driveAudioFolderUrl,
+      ) { qs, uri, driveUrl ->
+        Triple(qs, uri, driveUrl)
+      }.collect { (qs, _, driveUrl) ->
+        val sig = qs.size * 31 + qs.hashCode() + driveUrl.hashCode()
+        if (sig != lastQuestionSignature) {
+          lastQuestionSignature = sig
+          refreshAudioFolderSync(silent = true)
         }
+      }
     }
   }
 
@@ -394,6 +514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val filter =
           runCatching { MemorizeFilter.valueOf(snapshot.memorizeFilter ?: "UNSEEN") }
             .getOrDefault(MemorizeFilter.UNSEEN)
+        val waitSeconds = repository.memorizeAutoWaitSeconds.first()
         val mState =
           MemorizeUiState(
             filter = filter,
@@ -402,6 +523,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             yesCount = snapshot.memorizeYesCount,
             noCount = snapshot.memorizeNoCount,
             answerShown = snapshot.memorizeAnswerShown,
+            autoReadActive = false,
+            autoWaitSeconds = waitSeconds,
           )
         _uiState.update {
           it.copy(screen = AppScreen.MEMORIZE_DECK, memorize = mState, emptySessionMessage = null)
@@ -448,11 +571,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun stopSpeaking() {
+    cancelMemorizeAutoRead(clearActiveFlag = true)
     ttsHelper.stop()
   }
 
   fun setVoiceStudioSheetVisible(visible: Boolean) {
-    if (visible) ttsHelper.refreshDeviceVoices()
+    if (visible) {
+      cancelMemorizeAutoRead(clearActiveFlag = true)
+      ttsHelper.stop()
+      ttsHelper.refreshDeviceVoices()
+    }
     _uiState.update { it.copy(showVoiceStudioSheet = visible) }
   }
 
@@ -639,6 +767,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.update { it.copy(selectedBatchMode = mode) }
   }
 
+  fun selectBatchScope(scope: BatchAudioScope) {
+    if (batchDownloadState.value.isRunning) return
+    batchDownloader.resetState()
+    _uiState.update { it.copy(selectedBatchScope = scope) }
+  }
+
   fun loadExternalJsonForBatch(uri: Uri) {
     viewModelScope.launch {
       runCatching { repository.parseExternalJsonFileForBatch(uri) }
@@ -676,11 +810,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun linkAndSyncAudioFolder(uri: Uri) {
     viewModelScope.launch {
       repository.setAudioFolderUri(uri.toString())
-      refreshAudioFolderSync(silent = false, overrideAudioUri = uri.toString())
+      refreshAudioFolderSync(silent = false, overrideAudioUri = uri.toString(), forceDriveScan = false)
     }
   }
 
-  fun refreshAudioFolderSync(silent: Boolean = false, overrideAudioUri: String? = null) {
+  fun linkAndSyncDriveAudioFolder(rawInput: String) {
+    val cleaned = rawInput.trim()
+    val folderId = com.example.drive.PublicDriveFolderClient.extractFolderId(cleaned)
+    if (folderId == null) {
+      _uiState.update {
+        it.copy(
+          driveAudioSyncError = "সঠিক Google Drive পাবলিক ফোল্ডার লিংক বা Folder ID দিন।",
+          audioSyncStatusMessage = "সঠিক Google Drive পাবলিক ফোল্ডার লিংক বা Folder ID দিন।",
+        )
+      }
+      return
+    }
+    viewModelScope.launch {
+      repository.setDriveAudioFolderUrl(cleaned)
+      refreshAudioFolderSync(
+        silent = false,
+        overrideDriveAudioUrl = cleaned,
+        forceDriveScan = true,
+      )
+    }
+  }
+
+  fun unlinkDriveAudioFolder() {
+    viewModelScope.launch {
+      repository.setDriveAudioFolderUrl("")
+      lastSyncedDriveAudioUrl = null
+      lastDriveSyncedQuestionCount = -1
+      _uiState.update {
+        it.copy(
+          driveAudioSyncError = null,
+          audioSyncStatusMessage = "Google Drive অডিও ফোল্ডারের সংযোগ বিচ্ছিন্ন করা হয়েছে।",
+        )
+      }
+    }
+  }
+
+  fun refreshAudioFolderSync(
+    silent: Boolean = false,
+    overrideAudioUri: String? = null,
+    overrideDriveAudioUrl: String? = null,
+    forceDriveScan: Boolean = !silent,
+  ) {
     if (audioSyncJob?.isActive == true && silent) return
     audioSyncJob?.cancel()
     audioSyncJob =
@@ -689,9 +864,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val extTarget = _uiState.value.externalAudioTarget
         val audioUri = overrideAudioUri ?: repository.audioFolderUri.first()
         val sourceUri = repository.sourceFolderUri.first()
+        val driveAudioUrl = overrideDriveAudioUrl ?: repository.driveAudioFolderUrl.first()
+        val driveSourceUrl = repository.driveSourceFolderUrl.first()
+
+        val hasDriveConfigured = driveAudioUrl.isNotBlank() || driveSourceUrl.isNotBlank()
+        val shouldScanDrive =
+          hasDriveConfigured &&
+            (forceDriveScan ||
+              driveAudioUrl != lastSyncedDriveAudioUrl ||
+              (questions.isNotEmpty() && lastDriveSyncedQuestionCount <= 0))
+
+        if (shouldScanDrive) {
+          lastSyncedDriveAudioUrl = driveAudioUrl
+          lastDriveSyncedQuestionCount = questions.size
+        }
 
         if (!silent) {
-          _uiState.update { it.copy(isSyncingAudioFolder = true) }
+          _uiState.update {
+            it.copy(
+              isSyncingAudioFolder = true,
+              isSyncingDriveAudio = shouldScanDrive && driveAudioUrl.isNotBlank(),
+              driveAudioSyncError = null,
+            )
+          }
         }
         val result =
           audioSyncManager.syncAudioFolders(
@@ -699,9 +894,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             externalTarget = extTarget,
             persistedAudioFolderUri = audioUri,
             persistedSourceFolderUri = sourceUri,
+            persistedDriveAudioUrl = if (shouldScanDrive) driveAudioUrl else "",
+            persistedDriveSourceUrl = if (shouldScanDrive) driveSourceUrl else "",
           )
         val statusMsg =
           when {
+            !result.driveError.isNullOrBlank() && result.matchedCount == 0 ->
+              result.driveError
             result.hasStalePermission ->
               "আগের সিলেক্ট করা অডিও ফোল্ডারের পারমিশন হারিয়েছে; অনুগ্রহ করে আবার ফোল্ডারটি সিলেক্ট করুন।"
             result.newlyImportedCount > 0 ->
@@ -712,15 +911,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               "ফোল্ডারে ${result.discoveredFilesCount} টি অডিও ফাইল পাওয়া গেছে! প্রশ্নগুলো ম্যাচ করতে আগে Import ট্যাব থেকে JSON প্রশ্ন ইমপোর্ট করুন।"
             result.discoveredFilesCount > 0 ->
               "ফোল্ডারে ${result.discoveredFilesCount} টি অডিও পাওয়া গেছে, তবে বর্তমান লাইব্রেরির প্রশ্নের সাথে ম্যাচ পাওয়া যায়নি।"
+            !silent && result.driveLinked ->
+              "'${result.driveFolderLabel}' ড্রাইভ ফোল্ডারে কোনো অডিও ফাইল (.mp3/.wav) পাওয়া যায়নি।"
             !silent && result.folderLinked ->
               "'${result.linkedFolderLabel}' ফোল্ডারে কোনো অডিও ফাইল (.mp3/.wav) পাওয়া যায়নি।"
             !silent ->
-              "পুরোনো অডিও ফেরত আনতে Downloads/MCQ_Trainer_Audio ফোল্ডারটি সিলেক্ট করুন।"
+              "পুরোনো অডিও ফেরত আনতে ফোন মেমোরি বা গুগল ড্রাইভ পাবলিক ফোল্ডার সিঙ্ক করুন।"
             else -> null
           }
         _uiState.update { state ->
           state.copy(
             isSyncingAudioFolder = false,
+            isSyncingDriveAudio = false,
+            driveAudioSyncError = result.driveError,
             audioSyncResult = result,
             audioSyncStatusMessage = statusMsg ?: state.audioSyncStatusMessage,
           )
@@ -731,6 +934,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun startBatchDownload() {
     val target = uiState.value.effectiveAudioTarget ?: _uiState.value.selectedBatchTarget ?: return
     val mode = _uiState.value.selectedBatchMode
+    val contentScope = _uiState.value.selectedBatchScope
     if (batchDownloadJob?.isActive == true) return
     ttsHelper.stop()
     batchDownloadJob =
@@ -758,6 +962,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { repository.selectActiveElevenLabsApiKey(nextElKeyId) }
           },
           persistedAudioFolderUri = persistedAudioUri,
+          contentScope = contentScope,
         )
       }
   }
@@ -768,6 +973,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun navigateTab(screen: AppScreen) {
+    cancelMemorizeAutoRead(clearActiveFlag = true)
     ttsHelper.stop()
     if (screen == AppScreen.AUDIO) {
       ttsHelper.refreshDeviceVoices()
@@ -784,6 +990,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun openSettings() {
+    cancelMemorizeAutoRead(clearActiveFlag = true)
     ttsHelper.stop()
     _uiState.update {
       val current = it.screen
@@ -931,12 +1138,141 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   // --- Memorize Mode ---
+  private fun cancelMemorizeAutoRead(clearActiveFlag: Boolean = true) {
+    memorizeAutoReadJob?.cancel()
+    memorizeAutoReadJob = null
+    _uiState.update { state ->
+      val m = state.memorize ?: return@update state
+      state.copy(
+        memorize =
+          m.copy(
+            autoReadActive = if (clearActiveFlag) false else m.autoReadActive,
+            autoPhase = MemorizeAutoPhase.IDLE,
+            autoCountdownSeconds = 0,
+          )
+      )
+    }
+  }
+
+  private fun startMemorizeAutoReadLoop() {
+    memorizeAutoReadJob?.cancel()
+    memorizeAutoReadJob =
+      viewModelScope.launch {
+        while (true) {
+          val current = _uiState.value.memorize ?: break
+          if (!current.autoReadActive || current.isComplete) {
+            _uiState.update { s ->
+              s.memorize?.let { m ->
+                s.copy(
+                  memorize =
+                    m.copy(
+                      autoReadActive = false,
+                      autoPhase = MemorizeAutoPhase.IDLE,
+                      autoCountdownSeconds = 0,
+                    )
+                )
+              } ?: s
+            }
+            break
+          }
+          val q = current.currentQuestion ?: break
+          val path = _uiState.value.currentPath
+
+          if (!current.answerShown) {
+            _uiState.update { s ->
+              s.memorize?.let { m ->
+                s.copy(
+                  memorize =
+                    m.copy(
+                      autoPhase = MemorizeAutoPhase.READING_QUESTION,
+                      autoCountdownSeconds = 0,
+                    )
+                )
+              } ?: s
+            }
+            ttsHelper.speakFlashcardQuestionAndAwait(q)
+
+            val afterQ = _uiState.value.memorize ?: break
+            if (!afterQ.autoReadActive || afterQ.currentIndex != current.currentIndex) continue
+
+            val waitSec = afterQ.autoWaitSeconds.coerceIn(2, 15)
+            for (sec in waitSec downTo 1) {
+              val check = _uiState.value.memorize ?: break
+              if (!check.autoReadActive || check.answerShown || check.currentIndex != current.currentIndex) {
+                break
+              }
+              _uiState.update { s ->
+                s.memorize?.let { m ->
+                  s.copy(
+                    memorize =
+                      m.copy(
+                        autoPhase = MemorizeAutoPhase.WAITING_FOR_ANSWER,
+                        autoCountdownSeconds = sec,
+                      )
+                  )
+                } ?: s
+              }
+              delay(1000L)
+            }
+
+            val afterWait = _uiState.value.memorize ?: break
+            if (!afterWait.autoReadActive || afterWait.currentIndex != current.currentIndex) continue
+            if (!afterWait.answerShown) {
+              val revealed = afterWait.copy(answerShown = true)
+              _uiState.update { it.copy(memorize = revealed) }
+              persistMemorize(revealed, path, isPaused = false)
+            }
+          }
+
+          val beforeAnswerRead = _uiState.value.memorize ?: break
+          if (!beforeAnswerRead.autoReadActive || beforeAnswerRead.currentIndex != current.currentIndex) {
+            continue
+          }
+          _uiState.update { s ->
+            s.memorize?.let { m ->
+              s.copy(
+                memorize =
+                  m.copy(
+                    autoPhase = MemorizeAutoPhase.READING_ANSWER,
+                    autoCountdownSeconds = 0,
+                  )
+              )
+            } ?: s
+          }
+          ttsHelper.speakFlashcardAnswerAndAwait(q)
+
+          val beforeAdvance = _uiState.value.memorize ?: break
+          if (!beforeAdvance.autoReadActive || beforeAdvance.currentIndex != current.currentIndex) {
+            continue
+          }
+          val nextIdx = beforeAdvance.currentIndex + 1
+          val advanced =
+            beforeAdvance.copy(
+              currentIndex = nextIdx,
+              answerShown = false,
+              autoPhase = MemorizeAutoPhase.IDLE,
+              autoCountdownSeconds = 0,
+            )
+          if (advanced.isComplete) {
+            _uiState.update { it.copy(memorize = advanced.copy(autoReadActive = false)) }
+            repository.clearActiveSession()
+            break
+          } else {
+            _uiState.update { it.copy(memorize = advanced) }
+            persistMemorize(advanced, path, isPaused = false)
+          }
+        }
+      }
+  }
+
   fun openMemorizeMenu() {
+    cancelMemorizeAutoRead(clearActiveFlag = true)
     ttsHelper.stop()
     _uiState.update { it.copy(screen = AppScreen.MEMORIZE_MENU, emptySessionMessage = null) }
   }
 
   fun startMemorizeDeck(filter: MemorizeFilter) {
+    cancelMemorizeAutoRead(clearActiveFlag = false)
     ttsHelper.stop()
     val scoped = uiState.value.scopedQuestions
     val filtered =
@@ -953,41 +1289,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       _uiState.update { it.copy(emptySessionMessage = "No cards in '${filter.label}' yet.") }
       return
     }
-    val mState = MemorizeUiState(filter = filter, questions = filtered)
+    val autoReadActive = uiState.value.memorizeAutoRead
+    val waitSeconds = uiState.value.memorizeAutoWaitSeconds
+    val mState =
+      MemorizeUiState(
+        filter = filter,
+        questions = filtered,
+        autoReadActive = autoReadActive,
+        autoWaitSeconds = waitSeconds,
+      )
     val path = _uiState.value.currentPath
     _uiState.update {
       it.copy(screen = AppScreen.MEMORIZE_DECK, memorize = mState, emptySessionMessage = null)
     }
     viewModelScope.launch { persistMemorize(mState, path, isPaused = false) }
-    if (uiState.value.autoReadTts) {
-      filtered.firstOrNull()?.let { ttsHelper.speak(it.question) }
+    if (autoReadActive) {
+      startMemorizeAutoReadLoop()
+    } else if (uiState.value.autoReadTts) {
+      filtered.firstOrNull()?.let { ttsHelper.speakFlashcardQuestion(it) }
+    }
+  }
+
+  fun speakCurrentFlashcard() {
+    val current = _uiState.value.memorize ?: return
+    val q = current.currentQuestion ?: return
+    if (current.answerShown) {
+      ttsHelper.speakFlashcardAnswer(q)
+    } else {
+      ttsHelper.speakFlashcardQuestion(q)
+    }
+  }
+
+  fun toggleMemorizeAutoRead() {
+    val current = _uiState.value.memorize
+    val next = !(current?.autoReadActive ?: uiState.value.memorizeAutoRead)
+    viewModelScope.launch { repository.setMemorizeAutoRead(next) }
+    if (current == null) return
+    if (next) {
+      _uiState.update { s ->
+        s.memorize?.let { m -> s.copy(memorize = m.copy(autoReadActive = true)) } ?: s
+      }
+      startMemorizeAutoReadLoop()
+    } else {
+      cancelMemorizeAutoRead(clearActiveFlag = true)
+      ttsHelper.stop()
+    }
+  }
+
+  fun setMemorizeAutoWaitSeconds(seconds: Int) {
+    val clamped = seconds.coerceIn(2, 15)
+    viewModelScope.launch { repository.setMemorizeAutoWaitSeconds(clamped) }
+    _uiState.update { s ->
+      s.memorize?.let { m -> s.copy(memorize = m.copy(autoWaitSeconds = clamped)) } ?: s
     }
   }
 
   fun showMemorizeAnswer() {
     val current = _uiState.value.memorize ?: return
     val q = current.currentQuestion ?: return
-    val updated = current.copy(answerShown = true)
+    if (current.autoReadActive) {
+      memorizeAutoReadJob?.cancel()
+      memorizeAutoReadJob = null
+    }
+    val updated =
+      current.copy(
+        answerShown = true,
+        autoPhase = MemorizeAutoPhase.IDLE,
+        autoCountdownSeconds = 0,
+      )
     val path = _uiState.value.currentPath
     _uiState.update { it.copy(memorize = updated) }
     viewModelScope.launch { persistMemorize(updated, path, isPaused = false) }
-    if (uiState.value.autoReadTts) {
-      val ans = q.options.getOrElse(q.answerIndex) { "" }
-      val text = if (q.explanation.isNotBlank()) "$ans। ${q.explanation}" else ans
-      ttsHelper.speak(text)
+    if (updated.autoReadActive) {
+      startMemorizeAutoReadLoop()
+    } else if (uiState.value.autoReadTts) {
+      ttsHelper.speakFlashcardAnswer(q)
     }
   }
 
   fun rateMemorizeCard(memorized: Boolean) {
+    memorizeAutoReadJob?.cancel()
+    memorizeAutoReadJob = null
     ttsHelper.stop()
     val current = _uiState.value.memorize ?: return
     val q = current.currentQuestion ?: return
+    val nextIndex = current.currentIndex + 1
+    val nextAutoActive = current.autoReadActive && nextIndex < current.questions.size
     val updated =
       current.copy(
-        currentIndex = current.currentIndex + 1,
+        currentIndex = nextIndex,
         yesCount = current.yesCount + if (memorized) 1 else 0,
         noCount = current.noCount + if (!memorized) 1 else 0,
         answerShown = false,
+        autoReadActive = nextAutoActive,
+        autoPhase = MemorizeAutoPhase.IDLE,
+        autoCountdownSeconds = 0,
       )
     val path = _uiState.value.currentPath
     _uiState.update { it.copy(memorize = updated) }
@@ -999,12 +1395,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistMemorize(updated, path, isPaused = false)
       }
     }
-    if (!updated.isComplete && uiState.value.autoReadTts) {
-      updated.currentQuestion?.let { ttsHelper.speak(it.question) }
+    if (!updated.isComplete) {
+      if (updated.autoReadActive) {
+        startMemorizeAutoReadLoop()
+      } else if (uiState.value.autoReadTts) {
+        updated.currentQuestion?.let { ttsHelper.speakFlashcardQuestion(it) }
+      }
     }
   }
 
   fun closeMemorizeDeck(toLibrary: Boolean) {
+    cancelMemorizeAutoRead(clearActiveFlag = true)
     ttsHelper.stop()
     _uiState.update {
       it.copy(
@@ -1244,6 +1645,192 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun downloadOnlineLibrary() {
+    runOnlineLibrarySync(incrementalOnly = false, silent = false)
+  }
+
+  fun syncOnlineLibrary(silent: Boolean = false) {
+    runOnlineLibrarySync(incrementalOnly = true, silent = silent)
+  }
+
+  private fun runOnlineLibrarySync(incrementalOnly: Boolean, silent: Boolean) {
+    if (onlineSyncJob?.isActive == true) {
+      if (silent) return
+      // Cancel background silent check if user explicitly tapped Download or Synchronize
+      onlineSyncJob?.cancel()
+    }
+    onlineSyncJob =
+      viewModelScope.launch {
+        val activeUrl = com.example.drive.PublicDriveFolderClient.DEFAULT_PUBLIC_DRIVE_URL
+        if (!silent) {
+          _uiState.update {
+            val progressMsg =
+              if (incrementalOnly) "নতুন ফাইল খোঁজা ও সিনক্রোনাইজ হচ্ছে…"
+              else "অনলাইন থেকে ডাউনলোড শুরু হয়েছে…"
+            it.copy(
+              isOnlineDownloading = !incrementalOnly,
+              isOnlineSyncing = incrementalOnly,
+              isSyncingDriveSource = true,
+              isSyncingDriveAudio = true,
+              driveAudioSyncError = null,
+              onlineLibraryStatusMessage = progressMsg,
+              statusBanner = progressMsg,
+            )
+          }
+        }
+        val outcome =
+          runCatching {
+            val jsonOutcome =
+              repository.syncPublicDriveLibrary(
+                urlOrId = activeUrl,
+                onlyNewFiles = incrementalOnly,
+              )
+            val updatedQuestions = repository.allQuestions.first()
+            val extTarget = _uiState.value.externalAudioTarget
+            val audioUri = repository.audioFolderUri.first()
+            val sourceUri = repository.sourceFolderUri.first()
+            val audioRes =
+              audioSyncManager.syncAudioFolders(
+                questions = updatedQuestions,
+                externalTarget = extTarget,
+                persistedAudioFolderUri = audioUri,
+                persistedSourceFolderUri = sourceUri,
+                persistedDriveAudioUrl = activeUrl,
+                persistedDriveSourceUrl = activeUrl,
+                preWalkedDriveResult = jsonOutcome.walkResult,
+              )
+            jsonOutcome to audioRes
+          }
+
+        outcome
+          .onSuccess { (jsonOutcome, audioRes) ->
+            val newJson = jsonOutcome.newJsonFilesDownloaded
+            val newQuestions = jsonOutcome.importResult.questionsAddedOrUpdated
+            val newAudio = audioRes.newlyImportedCount
+            val hasUpdates = newJson > 0 || newAudio > 0
+            val msg =
+              when {
+                newJson > 0 && newAudio > 0 ->
+                  "${if (incrementalOnly) "সিনক্রোনাইজ" else "ডাউনলোড"} সম্পন্ন! $newJson টি ফাইল ($newQuestions টি প্রশ্ন) ও $newAudio টি অডিও ফাইল ডাউনলোড হয়েছে।"
+                newJson > 0 ->
+                  "${if (incrementalOnly) "সিনক্রোনাইজ" else "ডাউনলোড"} সম্পন্ন! $newJson টি ফাইল থেকে $newQuestions টি প্রশ্ন যোগ হয়েছে।"
+                newAudio > 0 ->
+                  "${if (incrementalOnly) "সিনক্রোনাইজ" else "ডাউনলোড"} সম্পন্ন! $newAudio টি নতুন অডিও ফাইল ডাউনলোড হয়েছে।"
+                jsonOutcome.totalJsonFilesInDrive == 0 && audioRes.discoveredFilesCount == 0 ->
+                  "অনলাইন ফোল্ডারে এখনো কোনো JSON বা অডিও ফাইল পাওয়া যায়নি।"
+                else ->
+                  "সব ফাইল ইতোমধ্যে আপডেটেড আছে! নতুন কোনো ফাইল পাওয়া যায়নি।"
+              }
+            _uiState.update { state ->
+              state.copy(
+                isOnlineDownloading = false,
+                isOnlineSyncing = false,
+                isSyncingDriveSource = false,
+                isSyncingDriveAudio = false,
+                driveAudioSyncError = audioRes.driveError,
+                audioSyncResult = audioRes,
+                onlineLibraryStatusMessage =
+                  if (silent && !hasUpdates) state.onlineLibraryStatusMessage else msg,
+                audioSyncStatusMessage =
+                  if (silent && !hasUpdates) state.audioSyncStatusMessage else msg,
+                statusBanner =
+                  if (silent && !hasUpdates) state.statusBanner else msg,
+              )
+            }
+          }
+          .onFailure { err ->
+            val errMsg =
+              err.message ?: "অনলাইন ড্রাইভ ফোল্ডার থেকে ডাউনলোড করা যায়নি। ইন্টারনেট সংযোগ দেখুন।"
+            _uiState.update { state ->
+              state.copy(
+                isOnlineDownloading = false,
+                isOnlineSyncing = false,
+                isSyncingDriveSource = false,
+                isSyncingDriveAudio = false,
+                driveAudioSyncError = if (silent) state.driveAudioSyncError else errMsg,
+                onlineLibraryStatusMessage =
+                  if (silent) state.onlineLibraryStatusMessage else errMsg,
+                statusBanner = if (silent) state.statusBanner else errMsg,
+              )
+            }
+          }
+      }
+  }
+
+  fun linkAndSyncDriveSourceFolder(rawInput: String) {
+    val cleaned = rawInput.trim()
+    if (com.example.drive.PublicDriveFolderClient.extractFolderId(cleaned) == null) {
+      _uiState.update {
+        it.copy(statusBanner = "সঠিক Google Drive পাবলিক ফোল্ডার লিংক বা Folder ID দিন।")
+      }
+      return
+    }
+    viewModelScope.launch {
+      repository.setDriveSourceFolderUrl(cleaned)
+      refreshDriveSourceFolder(silent = false, overrideUrl = cleaned)
+    }
+  }
+
+  fun refreshDriveSourceFolder(silent: Boolean = false, overrideUrl: String? = null) {
+    viewModelScope.launch {
+      val savedUrl = overrideUrl ?: repository.driveSourceFolderUrl.first()
+      if (savedUrl.isBlank()) {
+        if (!silent) {
+          _uiState.update {
+            it.copy(statusBanner = "কোনো Google Drive পাবলিক ফোল্ডার লিংক যুক্ত করা হয়নি।")
+          }
+        }
+        return@launch
+      }
+      _uiState.update {
+        it.copy(
+          isSyncingDriveSource = true,
+          statusBanner = if (silent) it.statusBanner else "Google Drive ফোল্ডার পড়া হচ্ছে…",
+        )
+      }
+      val outcome = runCatching { repository.importFromPublicDriveFolder(savedUrl) }
+      outcome
+        .onSuccess { (folderLabel, res) ->
+          val msg =
+            when {
+              res.filesImported > 0 ->
+                "Drive ফোল্ডার '$folderLabel' থেকে ${res.filesImported} টি JSON ফাইল (${res.questionsAddedOrUpdated} টি প্রশ্ন) ইমপোর্ট হয়েছে।"
+              !silent ->
+                "Drive ফোল্ডার '$folderLabel'-এ কোনো JSON ফাইল পাওয়া যায়নি (সাব-ফোল্ডারে .json আছে কি না দেখুন)।"
+              else -> null
+            }
+          _uiState.update { state ->
+            state.copy(
+              isSyncingDriveSource = false,
+              statusBanner = msg ?: state.statusBanner,
+            )
+          }
+          if (res.filesImported > 0) {
+            refreshAudioFolderSync(silent = true, forceDriveScan = true)
+          }
+        }
+        .onFailure { err ->
+          _uiState.update { state ->
+            state.copy(
+              isSyncingDriveSource = false,
+              statusBanner =
+                if (silent) state.statusBanner
+                else (err.message ?: "Google Drive ফোল্ডার পড়া যায়নি। ফোল্ডারটি পাবলিক করা আছে কি না দেখুন।"),
+            )
+          }
+        }
+    }
+  }
+
+  fun unlinkDriveSourceFolder() {
+    viewModelScope.launch {
+      repository.setDriveSourceFolderUrl("")
+      _uiState.update {
+        it.copy(statusBanner = "Google Drive JSON ফোল্ডারের সংযোগ বিচ্ছিন্ন করা হয়েছে।")
+      }
+    }
+  }
+
   fun importZipFile(uri: Uri) {
     runImport { repository.importFromZipUri(uri) }
   }
@@ -1361,6 +1948,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (state.memorize?.isComplete == true) {
           closeMemorizeDeck(toLibrary = false)
         } else {
+          cancelMemorizeAutoRead(clearActiveFlag = true)
+          ttsHelper.stop()
           _uiState.update { it.copy(showSessionExitGuard = true) }
         }
       }
@@ -1405,6 +1994,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun pauseSessionAndGoToLibrary() {
+    cancelMemorizeAutoRead(clearActiveFlag = true)
     ttsHelper.stop()
     examTickerJob?.cancel()
     val state = _uiState.value
@@ -1430,6 +2020,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun discardActiveSessionAndExit() {
+    cancelMemorizeAutoRead(clearActiveFlag = true)
     ttsHelper.stop()
     examTickerJob?.cancel()
     _uiState.update {
@@ -1449,6 +2040,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun confirmAppExit() {
+    cancelMemorizeAutoRead(clearActiveFlag = true)
     ttsHelper.stop()
     _uiState.update { it.copy(showAppExitDialog = false) }
     _exitAppEvent.value = true
@@ -1519,6 +2111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   override fun onCleared() {
     super.onCleared()
+    memorizeAutoReadJob?.cancel()
     examTickerJob?.cancel()
     ttsHelper.shutdown()
   }

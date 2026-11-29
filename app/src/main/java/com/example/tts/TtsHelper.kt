@@ -53,10 +53,35 @@ class TtsHelper(context: Context) {
   private var activeJob: Job? = null
   private var pendingOfflineSegments: List<String>? = null
   @Volatile private var currentBatchPrefix: String = ""
+  @Volatile private var activeOfflineCompletion: CompletableDeferred<Unit>? = null
 
   private var currentSettings = VoiceSettings()
   var onActiveKeyRotated: ((String) -> Unit)? = null
   var onActiveElevenLabsKeyRotated: ((String) -> Unit)? = null
+
+  companion object {
+    const val SHARED_CORRECT_PHRASE = "সঠিক।"
+    const val SHARED_WRONG_PREFIX_PHRASE = "ভুল। সঠিক উত্তর"
+    const val SHARED_WRONG_ONLY_PHRASE = "ভুল।"
+
+    fun stripSquareBracketNotes(raw: String): String {
+      if (!raw.contains('[')) return raw
+      var current = raw
+      val bracketRegex = Regex("\\[[^\\[\\]]*\\]")
+      while (true) {
+        val next = bracketRegex.replace(current, " ")
+        if (next == current) break
+        current = next
+      }
+      return current
+        .replace(Regex("[ \\t]+([,.;:?!।])"), "$1")
+        .replace(Regex("[ \\t]{2,}"), " ")
+        .lines()
+        .joinToString("\n") { it.trim() }
+        .replace(Regex("\\n{3,}"), "\n\n")
+        .trim()
+    }
+  }
 
   private val bengaliLocale = Locale.forLanguageTag("bn-BD")
   private val bengaliOptionLabels = listOf("ক", "খ", "গ", "ঘ", "ঙ", "চ")
@@ -107,6 +132,8 @@ class TtsHelper(context: Context) {
                 synthesisWaiters.remove(id)?.complete(true)
                 if (currentBatchPrefix.isNotEmpty() && id == "${currentBatchPrefix}_end") {
                   _isSpeaking.value = false
+                  activeOfflineCompletion?.complete(Unit)
+                  activeOfflineCompletion = null
                 }
               }
 
@@ -116,6 +143,8 @@ class TtsHelper(context: Context) {
                 if (id.isNotEmpty()) synthesisWaiters.remove(id)?.complete(false)
                 if (currentBatchPrefix.isEmpty() || id.startsWith(currentBatchPrefix)) {
                   _isSpeaking.value = false
+                  activeOfflineCompletion?.complete(Unit)
+                  activeOfflineCompletion = null
                 }
               }
 
@@ -124,6 +153,8 @@ class TtsHelper(context: Context) {
                 if (id.isNotEmpty()) synthesisWaiters.remove(id)?.complete(false)
                 if (currentBatchPrefix.isEmpty() || id.startsWith(currentBatchPrefix)) {
                   _isSpeaking.value = false
+                  activeOfflineCompletion?.complete(Unit)
+                  activeOfflineCompletion = null
                 }
               }
 
@@ -309,11 +340,12 @@ class TtsHelper(context: Context) {
 
   fun buildQuestionAiScript(q: McqQuestion): String {
     return buildString {
-        append(q.question.trim())
+        append(stripSquareBracketNotes(q.question).trim())
         append("\n")
         q.options.forEachIndexed { index, option ->
           val label = bengaliOptionLabels.getOrElse(index) { ('A' + index).toString() }
-          append("$label) $option\n")
+          val cleanOpt = stripSquareBracketNotes(option).trim()
+          append("$label) $cleanOpt\n")
         }
       }
       .trim()
@@ -321,14 +353,78 @@ class TtsHelper(context: Context) {
 
   fun buildQuestionDeviceScript(q: McqQuestion): String {
     return buildString {
-        append(cleanSpeechText(q.question))
-        append("। ")
+        val cleanQ = cleanSpeechText(q.question)
+        if (cleanQ.isNotBlank()) {
+          append(cleanQ)
+          append("। ")
+        }
         q.options.forEachIndexed { index, option ->
           val label = bengaliOptionLabels.getOrElse(index) { ('A' + index).toString() }
-          append("$label। ${cleanSpeechText(option)}। ")
+          val cleanOpt = cleanSpeechText(option)
+          if (cleanOpt.isNotBlank()) {
+            append("$label। $cleanOpt। ")
+          } else {
+            append("$label। ")
+          }
         }
       }
       .trim()
+  }
+
+  fun buildFlashcardQuestionScript(q: McqQuestion): String {
+    return stripSquareBracketNotes(q.question).trim()
+  }
+
+  fun buildFlashcardQuestionDeviceScript(q: McqQuestion): String {
+    return cleanSpeechText(q.question)
+  }
+
+  fun buildFlashcardAnswerScript(q: McqQuestion): String {
+    val cleanAns = cleanSpeechText(q.options.getOrElse(q.answerIndex) { "" })
+    val cleanExp = cleanSpeechText(q.explanation)
+    return when {
+      cleanAns.isNotBlank() && cleanExp.isNotBlank() -> "$cleanAns। $cleanExp"
+      cleanAns.isNotBlank() -> cleanAns
+      else -> cleanExp
+    }
+  }
+
+  fun buildCleanOptionScript(optionText: String): String = cleanSpeechText(optionText)
+
+  fun buildCleanExplanationScript(explanation: String): String = cleanSpeechText(explanation)
+
+  fun buildFeedbackClipSegments(
+    isCorrect: Boolean,
+    correctOption: String,
+    explanation: String,
+  ): List<String> {
+    val cleanOpt = cleanSpeechText(correctOption)
+    val cleanExp = cleanSpeechText(explanation)
+    return if (isCorrect) {
+      buildList {
+        add(SHARED_CORRECT_PHRASE)
+        if (cleanExp.isNotBlank()) add(cleanExp)
+      }
+    } else {
+      buildList {
+        if (cleanOpt.isNotBlank()) {
+          add(SHARED_WRONG_PREFIX_PHRASE)
+          add(cleanOpt)
+        } else {
+          add(SHARED_WRONG_ONLY_PHRASE)
+        }
+        if (cleanExp.isNotBlank()) add(cleanExp)
+      }
+    }
+  }
+
+  fun buildFlashcardAnswerClipSegments(q: McqQuestion): List<String> {
+    val cleanAns = cleanSpeechText(q.options.getOrElse(q.answerIndex) { "" })
+    val cleanExp = cleanSpeechText(q.explanation)
+    return buildList {
+      if (cleanAns.isNotBlank()) add(cleanAns)
+      if (cleanExp.isNotBlank()) add(cleanExp)
+    }
   }
 
   suspend fun synthesizeQuestionToCacheWithDeviceTts(q: McqQuestion): File? {
@@ -383,14 +479,65 @@ class TtsHelper(context: Context) {
 
   fun speakQuestion(q: McqQuestion) {
     val segments = mutableListOf<String>()
-    segments += cleanSpeechText(q.question)
+    val cleanQ = cleanSpeechText(q.question)
+    if (cleanQ.isNotBlank()) {
+      segments += cleanQ
+    }
     q.options.forEachIndexed { index, option ->
       val label = bengaliOptionLabels.getOrElse(index) { ('A' + index).toString() }
-      segments += "$label। ${cleanSpeechText(option)}"
+      val cleanOpt = cleanSpeechText(option)
+      segments += if (cleanOpt.isNotBlank()) "$label। $cleanOpt" else label
     }
     val aiScript = buildQuestionAiScript(q)
+    if (aiScript.isBlank() && segments.isEmpty()) return
 
     speakStructured(aiScript = aiScript, offlineSegments = segments, isQuickFeedback = false)
+  }
+
+  fun speakFlashcardQuestion(q: McqQuestion) {
+    val aiScript = buildFlashcardQuestionScript(q)
+    val deviceText = buildFlashcardQuestionDeviceScript(q)
+    if (aiScript.isBlank() && deviceText.isBlank()) return
+    speakStructured(
+      aiScript = aiScript.ifBlank { deviceText },
+      offlineSegments = listOf(deviceText.ifBlank { aiScript }),
+      isQuickFeedback = false,
+    )
+  }
+
+  fun speakFlashcardAnswer(q: McqQuestion) {
+    val script = buildFlashcardAnswerScript(q)
+    val modular = buildFlashcardAnswerClipSegments(q)
+    if (script.isBlank() && modular.isEmpty()) return
+    speakStructured(
+      aiScript = script.ifBlank { modular.joinToString("। ") },
+      offlineSegments = listOf(script.ifBlank { modular.joinToString("। ") }),
+      isQuickFeedback = q.explanation.isBlank(),
+      modularAiScripts = modular,
+    )
+  }
+
+  suspend fun speakFlashcardQuestionAndAwait(q: McqQuestion) {
+    val aiScript = buildFlashcardQuestionScript(q)
+    val deviceText = buildFlashcardQuestionDeviceScript(q)
+    if (aiScript.isBlank() && deviceText.isBlank()) return
+    speakStructuredAndAwait(
+      aiScript = aiScript.ifBlank { deviceText },
+      offlineSegments = listOf(deviceText.ifBlank { aiScript }),
+      isQuickFeedback = false,
+    )
+  }
+
+  suspend fun speakFlashcardAnswerAndAwait(q: McqQuestion) {
+    val script = buildFlashcardAnswerScript(q)
+    val modular = buildFlashcardAnswerClipSegments(q)
+    if (script.isBlank() && modular.isEmpty()) return
+    speakStructuredAndAwait(
+      aiScript = script.ifBlank { modular.joinToString("। ") },
+      offlineSegments = listOf(script.ifBlank { modular.joinToString("। ") }),
+      isQuickFeedback = q.explanation.isBlank(),
+      modularAiScripts = modular,
+    )
   }
 
   fun buildFeedbackSpeechText(
@@ -403,28 +550,41 @@ class TtsHelper(context: Context) {
     return if (isCorrect) {
       if (cleanExp.isNotBlank()) "সঠিক। $cleanExp" else "সঠিক।"
     } else {
-      if (cleanExp.isNotBlank()) "ভুল। সঠিক উত্তর $cleanOpt। $cleanExp"
-      else "ভুল। সঠিক উত্তর $cleanOpt।"
+      val base = if (cleanOpt.isNotBlank()) "ভুল। সঠিক উত্তর $cleanOpt।" else "ভুল।"
+      if (cleanExp.isNotBlank()) "$base $cleanExp" else base
     }
   }
 
   fun speakFeedback(isCorrect: Boolean, correctOption: String, explanation: String) {
     val text = buildFeedbackSpeechText(isCorrect, correctOption, explanation)
+    val modular = buildFeedbackClipSegments(isCorrect, correctOption, explanation)
+    val cleanOpt = cleanSpeechText(correctOption)
+    val cleanExp = cleanSpeechText(explanation)
+    val hybridFallback =
+      if (!isCorrect && cleanOpt.isNotBlank() && cleanExp.isNotBlank()) {
+        listOf(SHARED_WRONG_PREFIX_PHRASE, "$cleanOpt। $cleanExp")
+      } else {
+        emptyList()
+      }
     speakStructured(
       aiScript = text,
       offlineSegments = listOf(text),
       isQuickFeedback = explanation.isBlank(),
+      modularAiScripts = modular,
+      hybridCachedCandidates = if (hybridFallback.isNotEmpty()) listOf(hybridFallback) else emptyList(),
     )
   }
 
   fun speak(text: String, allowResetCooldown: Boolean = false, isPreview: Boolean = false) {
-    if (text.isBlank()) return
+    val cleanAi = stripSquareBracketNotes(text)
+    val cleanOffline = cleanSpeechText(text)
+    if (cleanAi.isBlank() && cleanOffline.isBlank()) return
     if (allowResetCooldown) {
       aiVoiceEngine.resetQuotaCooldown()
     }
     speakStructured(
-      aiScript = text,
-      offlineSegments = listOf(cleanSpeechText(text)),
+      aiScript = cleanAi.ifBlank { cleanOffline },
+      offlineSegments = listOf(cleanOffline.ifBlank { cleanAi }),
       isQuickFeedback = false,
       isPreview = isPreview,
     )
@@ -521,206 +681,282 @@ class TtsHelper(context: Context) {
     offlineSegments: List<String>,
     isQuickFeedback: Boolean,
     isPreview: Boolean = false,
+    modularAiScripts: List<String> = emptyList(),
+    hybridCachedCandidates: List<List<String>> = emptyList(),
   ) {
     stop()
     _voiceError.value = null
+    activeJob =
+      scope.launch {
+        executeSpeakStructured(
+          aiScript = aiScript,
+          offlineSegments = offlineSegments,
+          isQuickFeedback = isQuickFeedback,
+          isPreview = isPreview,
+          awaitOfflineCompletion = false,
+          modularAiScripts = modularAiScripts,
+          hybridCachedCandidates = hybridCachedCandidates,
+        )
+      }
+  }
 
-    // 1. Always play from persistent voice_audio/ if already downloaded (works offline too!)
-    val cachedFile = findPreferredCachedFile(aiScript)
-    if (cachedFile != null) {
-      playSavedAiFile(cachedFile, offlineSegments, deleteAfterPlay = false)
+  private suspend fun speakStructuredAndAwait(
+    aiScript: String,
+    offlineSegments: List<String>,
+    isQuickFeedback: Boolean,
+    modularAiScripts: List<String> = emptyList(),
+    hybridCachedCandidates: List<List<String>> = emptyList(),
+  ) {
+    stop()
+    _voiceError.value = null
+    val job =
+      scope.launch {
+        executeSpeakStructured(
+          aiScript = aiScript,
+          offlineSegments = offlineSegments,
+          isQuickFeedback = isQuickFeedback,
+          isPreview = false,
+          awaitOfflineCompletion = true,
+          modularAiScripts = modularAiScripts,
+          hybridCachedCandidates = hybridCachedCandidates,
+        )
+      }
+    activeJob = job
+    try {
+      job.join()
+    } catch (e: CancellationException) {
+      stop()
+      throw e
+    }
+  }
+
+  private data class ResolvedClipFile(val file: File, val deleteAfterPlay: Boolean)
+
+  private suspend fun executeSpeakStructured(
+    aiScript: String,
+    offlineSegments: List<String>,
+    isQuickFeedback: Boolean,
+    isPreview: Boolean,
+    awaitOfflineCompletion: Boolean,
+    modularAiScripts: List<String> = emptyList(),
+    hybridCachedCandidates: List<List<String>> = emptyList(),
+  ) {
+    suspend fun playOffline(segments: List<String>) {
+      if (awaitOfflineCompletion) {
+        speakOfflineSegmentsAndAwait(segments)
+      } else {
+        speakOfflineSegments(segments)
+      }
+    }
+
+    val cleanModular = modularAiScripts.map { it.trim() }.filter { it.isNotEmpty() }
+
+    // 1a. Always play legacy combined clip from persistent voice_audio/ if already downloaded
+    val legacyCachedFile = findPreferredCachedFile(aiScript)
+    if (legacyCachedFile != null) {
+      playFilesSequentiallyOnActiveCoroutine(
+        clips = listOf(ResolvedClipFile(legacyCachedFile, deleteAfterPlay = false)),
+        offlineSegments = offlineSegments,
+        awaitOffline = awaitOfflineCompletion,
+      )
       return
     }
 
-    // 2. Enforce Practice Auto-Download Permission:
-    //    Unless user enabled autoDownloadAudioInPractice in Settings (or explicitly pressed Preview),
-    //    NEVER download/save audio files or consume Gemini quota during Practice!
-    val canDownloadInPractice = currentSettings.autoDownloadAudioInPractice
-    if (!isPreview && !canDownloadInPractice) {
-      speakOfflineSegments(offlineSegments)
-      return
-    }
-
-    if (currentSettings.useHumanAiVoice) {
-      val skipForQuotaSaver = currentSettings.aiQuotaSaver && isQuickFeedback
-      if (isOnline() && !skipForQuotaSaver) {
-        if (currentSettings.humanVoiceProvider == HumanVoiceProvider.ELEVEN_LABS) {
-          val elKeys = currentSettings.elevenLabsApiKeys
-          if (elKeys.isEmpty()) {
-            _voiceError.value = "ElevenLabs ব্যবহার করতে অন্তত একটি ElevenLabs API Key যোগ করুন।"
-            speakOfflineSegments(offlineSegments)
-            return
-          }
-          val activeEl = currentSettings.activeElevenLabsKey ?: elKeys.first()
-          val orderedElKeys =
-            if (currentSettings.autoRotateElevenLabsKey) {
-              listOf(activeEl) + elKeys.filter { it.id != activeEl.id }
-            } else {
-              listOf(activeEl)
-            }
-          activeJob =
-            scope.launch {
-              _isSynthesizing.value = true
-              var played = false
-              var lastError: String? = null
-              for (entry in orderedElKeys) {
-                when (
-                  val outcome =
-                    aiVoiceEngine.synthesizeWithElevenLabs(
-                      text = aiScript,
-                      voiceId = currentSettings.elevenLabsVoiceId,
-                      modelId = currentSettings.elevenLabsModelId,
-                      apiKey = entry.key,
-                      saveToPersistentCache = canDownloadInPractice,
-                    )
-                ) {
-                  is ApiKeySynthesisOutcome.Success -> {
-                    if (entry.id != activeEl.id) {
-                      onActiveElevenLabsKeyRotated?.invoke(entry.id)
-                    }
-                    _isSynthesizing.value = false
-                    playFileOnActiveCoroutine(
-                      file = outcome.audioFile,
-                      offlineSegments = offlineSegments,
-                      deleteAfterPlay = !canDownloadInPractice,
-                    )
-                    played = true
-                    break
-                  }
-                  is ApiKeySynthesisOutcome.InvalidKey -> {
-                    lastError = outcome.message
-                  }
-                  is ApiKeySynthesisOutcome.RateLimited -> {
-                    lastError = outcome.message
-                  }
-                  is ApiKeySynthesisOutcome.Error -> {
-                    lastError = outcome.message
-                    break
-                  }
-                }
-              }
-              if (!played) {
-                _isSynthesizing.value = false
-                _voiceError.value =
-                  lastError ?: "ElevenLabs API Key-এর ক্রেডিট শেষ বা ত্রুটি হয়েছে; অন্য Key যোগ করুন।"
-                speakOfflineSegments(offlineSegments)
-              }
-            }
-          return
-        }
-
-        val savedKeys = currentSettings.apiKeys
-        if (savedKeys.isNotEmpty()) {
-          val active = currentSettings.activeApiKey ?: savedKeys.first()
-          val orderedKeys =
-            if (currentSettings.autoRotateApiKey) {
-              listOf(active) + savedKeys.filter { it.id != active.id }
-            } else {
-              listOf(active)
-            }
-          activeJob =
-            scope.launch {
-              _isSynthesizing.value = true
-              var played = false
-              var lastError: String? = null
-              for (entry in orderedKeys) {
-                when (
-                  val outcome =
-                    aiVoiceEngine.synthesizeWithUserApiKey(
-                      text = aiScript,
-                      voiceName = currentSettings.aiVoiceName,
-                      apiKey = entry.key,
-                      saveToPersistentCache = canDownloadInPractice,
-                    )
-                ) {
-                  is ApiKeySynthesisOutcome.Success -> {
-                    if (entry.id != active.id) {
-                      onActiveKeyRotated?.invoke(entry.id)
-                    }
-                    _isSynthesizing.value = false
-                    playFileOnActiveCoroutine(
-                      file = outcome.audioFile,
-                      offlineSegments = offlineSegments,
-                      deleteAfterPlay = !canDownloadInPractice,
-                    )
-                    played = true
-                    break
-                  }
-                  is ApiKeySynthesisOutcome.InvalidKey -> {
-                    lastError = outcome.message
-                  }
-                  is ApiKeySynthesisOutcome.RateLimited -> {
-                    lastError = outcome.message
-                  }
-                  is ApiKeySynthesisOutcome.Error -> {
-                    lastError = outcome.message
-                    break
-                  }
-                }
-              }
-              if (!played) {
-                _isSynthesizing.value = false
-                _voiceError.value =
-                  lastError ?: "Gemini API Key-এর কোটা পূর্ণ হয়েছে; অন্য API Key যোগ করুন।"
-                speakOfflineSegments(offlineSegments)
-              }
-            }
-          return
-        } else if (!aiVoiceEngine.isInQuotaCooldown()) {
-          activeJob =
-            scope.launch {
-              _isSynthesizing.value = true
-              when (
-                val result =
-                  aiVoiceEngine.synthesizeAndSave(
-                    text = aiScript,
-                    voiceName = currentSettings.aiVoiceName,
-                    saveToPersistentCache = canDownloadInPractice,
-                  )
-              ) {
-                is AiSynthesisResult.Success -> {
-                  _isSynthesizing.value = false
-                  playFileOnActiveCoroutine(
-                    file = result.audioFile,
-                    offlineSegments = offlineSegments,
-                    deleteAfterPlay = !canDownloadInPractice,
-                  )
-                }
-                is AiSynthesisResult.Error -> {
-                  _isSynthesizing.value = false
-                  _voiceError.value = result.message
-                  speakOfflineSegments(offlineSegments)
-                }
-              }
-            }
+    // 1b. Check hybrid cached sequence (e.g., [shared_wrong_prefix, legacy_flashcard_answer])
+    for (candidate in hybridCachedCandidates) {
+      val cleanCand = candidate.map { it.trim() }.filter { it.isNotEmpty() }
+      if (cleanCand.isNotEmpty()) {
+        val resolved = cleanCand.mapNotNull { seg -> findPreferredCachedFile(seg)?.let { ResolvedClipFile(it, false) } }
+        if (resolved.size == cleanCand.size) {
+          playFilesSequentiallyOnActiveCoroutine(
+            clips = resolved,
+            offlineSegments = offlineSegments,
+            awaitOffline = awaitOfflineCompletion,
+          )
           return
         }
       }
     }
 
-    // 3. Speak cleanly with Bengali (IN) #2 Neural / Offline HD Voice
-    if (canDownloadInPractice && !isPreview) {
-      activeJob =
-        scope.launch {
-          _isSynthesizing.value = true
-          val saved =
-            synthesizeScriptToCacheWithDeviceTts(
-              aiScript = aiScript,
-              deviceScript = offlineSegments.joinToString("। "),
-            )
-          _isSynthesizing.value = false
-          if (saved != null) {
-            playFileOnActiveCoroutine(saved, offlineSegments, deleteAfterPlay = false)
-          } else {
-            speakOfflineSegments(offlineSegments)
-          }
-        }
+    // 1c. Check modular shared+deduplicated clips: ONLY use cached audio if ALL segments are present
+    if (cleanModular.isNotEmpty()) {
+      val cachedAll = cleanModular.mapNotNull { seg -> findPreferredCachedFile(seg)?.let { ResolvedClipFile(it, false) } }
+      if (cachedAll.size == cleanModular.size) {
+        playFilesSequentiallyOnActiveCoroutine(
+          clips = cachedAll,
+          offlineSegments = offlineSegments,
+          awaitOffline = awaitOfflineCompletion,
+        )
+        return
+      }
+    }
+
+    // 2. Enforce Practice Auto-Download Permission:
+    //    Unless user enabled autoDownloadAudioInPractice in Settings (or explicitly pressed Preview),
+    //    NEVER download/save audio files or consume quota during Practice!
+    val canDownloadInPractice = currentSettings.autoDownloadAudioInPractice
+    if (!isPreview && !canDownloadInPractice) {
+      playOffline(offlineSegments)
       return
     }
-    speakOfflineSegments(offlineSegments)
+
+    // 3. When auto-download/preview is enabled, synthesize ONLY missing segments so shared phrases
+    //    ("সঠিক।", "ভুল। সঠিক উত্তর") and duplicate answers are cached once and reused everywhere.
+    val targetSegments = if (cleanModular.isNotEmpty()) cleanModular else listOf(aiScript)
+    val resolvedClips = mutableListOf<ResolvedClipFile>()
+
+    suspend fun synthesizeSingleSegment(segmentText: String): ResolvedClipFile? {
+      findPreferredCachedFile(segmentText)?.let { cached ->
+        return ResolvedClipFile(cached, deleteAfterPlay = false)
+      }
+
+      if (currentSettings.useHumanAiVoice) {
+        val skipForQuotaSaver = currentSettings.aiQuotaSaver && isQuickFeedback && targetSegments.size == 1
+        if (isOnline() && !skipForQuotaSaver) {
+          if (currentSettings.humanVoiceProvider == HumanVoiceProvider.ELEVEN_LABS) {
+            val elKeys = currentSettings.elevenLabsApiKeys
+            if (elKeys.isEmpty()) {
+              _voiceError.value = "ElevenLabs ব্যবহার করতে অন্তত একটি ElevenLabs API Key যোগ করুন।"
+              return null
+            }
+            val activeEl = currentSettings.activeElevenLabsKey ?: elKeys.first()
+            val orderedElKeys =
+              if (currentSettings.autoRotateElevenLabsKey) {
+                listOf(activeEl) + elKeys.filter { it.id != activeEl.id }
+              } else {
+                listOf(activeEl)
+              }
+            var lastError: String? = null
+            for (entry in orderedElKeys) {
+              when (
+                val outcome =
+                  aiVoiceEngine.synthesizeWithElevenLabs(
+                    text = segmentText,
+                    voiceId = currentSettings.elevenLabsVoiceId,
+                    modelId = currentSettings.elevenLabsModelId,
+                    apiKey = entry.key,
+                    saveToPersistentCache = canDownloadInPractice,
+                  )
+              ) {
+                is ApiKeySynthesisOutcome.Success -> {
+                  if (entry.id != activeEl.id) {
+                    onActiveElevenLabsKeyRotated?.invoke(entry.id)
+                  }
+                  return ResolvedClipFile(outcome.audioFile, deleteAfterPlay = !canDownloadInPractice)
+                }
+                is ApiKeySynthesisOutcome.InvalidKey -> lastError = outcome.message
+                is ApiKeySynthesisOutcome.RateLimited -> lastError = outcome.message
+                is ApiKeySynthesisOutcome.Error -> {
+                  lastError = outcome.message
+                  break
+                }
+              }
+            }
+            _voiceError.value =
+              lastError ?: "ElevenLabs API Key-এর ক্রেডিট শেষ বা ত্রুটি হয়েছে; অন্য Key যোগ করুন।"
+            return null
+          }
+
+          val savedKeys = currentSettings.apiKeys
+          if (savedKeys.isNotEmpty()) {
+            val active = currentSettings.activeApiKey ?: savedKeys.first()
+            val orderedKeys =
+              if (currentSettings.autoRotateApiKey) {
+                listOf(active) + savedKeys.filter { it.id != active.id }
+              } else {
+                listOf(active)
+              }
+            var lastError: String? = null
+            for (entry in orderedKeys) {
+              when (
+                val outcome =
+                  aiVoiceEngine.synthesizeWithUserApiKey(
+                    text = segmentText,
+                    voiceName = currentSettings.aiVoiceName,
+                    apiKey = entry.key,
+                    saveToPersistentCache = canDownloadInPractice,
+                  )
+              ) {
+                is ApiKeySynthesisOutcome.Success -> {
+                  if (entry.id != active.id) {
+                    onActiveKeyRotated?.invoke(entry.id)
+                  }
+                  return ResolvedClipFile(outcome.audioFile, deleteAfterPlay = !canDownloadInPractice)
+                }
+                is ApiKeySynthesisOutcome.InvalidKey -> lastError = outcome.message
+                is ApiKeySynthesisOutcome.RateLimited -> lastError = outcome.message
+                is ApiKeySynthesisOutcome.Error -> {
+                  lastError = outcome.message
+                  break
+                }
+              }
+            }
+            _voiceError.value =
+              lastError ?: "Gemini API Key-এর কোটা পূর্ণ হয়েছে; অন্য API Key যোগ করুন।"
+            return null
+          } else if (!aiVoiceEngine.isInQuotaCooldown()) {
+            when (
+              val result =
+                aiVoiceEngine.synthesizeAndSave(
+                  text = segmentText,
+                  voiceName = currentSettings.aiVoiceName,
+                  saveToPersistentCache = canDownloadInPractice,
+                )
+            ) {
+              is AiSynthesisResult.Success ->
+                return ResolvedClipFile(result.audioFile, deleteAfterPlay = !canDownloadInPractice)
+              is AiSynthesisResult.Error -> {
+                _voiceError.value = result.message
+                return null
+              }
+            }
+          }
+        }
+      }
+
+      if (canDownloadInPractice && !isPreview) {
+        val deviceText =
+          if (targetSegments.size == 1) offlineSegments.joinToString("। ").ifBlank { segmentText }
+          else segmentText
+        val saved = synthesizeScriptToCacheWithDeviceTts(aiScript = segmentText, deviceScript = deviceText)
+        if (saved != null) {
+          return ResolvedClipFile(saved, deleteAfterPlay = false)
+        }
+      }
+      return null
+    }
+
+    _isSynthesizing.value = true
+    var allSucceeded = true
+    try {
+      for (seg in targetSegments) {
+        val clip = synthesizeSingleSegment(seg)
+        if (clip == null) {
+          allSucceeded = false
+          break
+        }
+        resolvedClips += clip
+      }
+    } finally {
+      _isSynthesizing.value = false
+    }
+
+    if (allSucceeded && resolvedClips.isNotEmpty()) {
+      playFilesSequentiallyOnActiveCoroutine(
+        clips = resolvedClips,
+        offlineSegments = offlineSegments,
+        awaitOffline = awaitOfflineCompletion,
+      )
+    } else {
+      resolvedClips.forEach { clip ->
+        if (clip.deleteAfterPlay) runCatching { clip.file.delete() }
+      }
+      playOffline(offlineSegments)
+    }
   }
 
   private fun findPreferredCachedFile(text: String): File? {
+    if (text.isBlank()) return null
     if (currentSettings.useHumanAiVoice) {
       if (currentSettings.humanVoiceProvider == HumanVoiceProvider.ELEVEN_LABS) {
         aiVoiceEngine
@@ -739,55 +975,91 @@ class TtsHelper(context: Context) {
     return aiVoiceEngine.findCachedAudioFile(text, currentSettings.aiVoiceName)
   }
 
-  private fun playSavedAiFile(
-    file: File,
+  private suspend fun playFilesSequentiallyOnActiveCoroutine(
+    clips: List<ResolvedClipFile>,
     offlineSegments: List<String>,
-    deleteAfterPlay: Boolean = false,
+    awaitOffline: Boolean = false,
   ) {
-    activeJob =
-      scope.launch {
-        playFileOnActiveCoroutine(file, offlineSegments, deleteAfterPlay)
-      }
-  }
-
-  private suspend fun playFileOnActiveCoroutine(
-    file: File,
-    offlineSegments: List<String>,
-    deleteAfterPlay: Boolean = false,
-  ) {
+    if (clips.isEmpty()) return
     _isSpeaking.value = true
+    var fallbackTriggered = false
     try {
-      aiVoiceEngine.playAudioFile(file, currentSettings.speechRate)
+      for (clip in clips) {
+        aiVoiceEngine.playAudioFile(clip.file, currentSettings.speechRate)
+      }
     } catch (e: CancellationException) {
       throw e
     } catch (_: Exception) {
-      speakOfflineSegments(offlineSegments)
+      fallbackTriggered = true
+      if (awaitOffline) {
+        speakOfflineSegmentsAndAwait(offlineSegments)
+      } else {
+        speakOfflineSegments(offlineSegments)
+      }
     } finally {
-      _isSpeaking.value = false
-      if (deleteAfterPlay) {
-        runCatching { file.delete() }
+      if (!fallbackTriggered) {
+        _isSpeaking.value = false
+      }
+      clips.forEach { clip ->
+        if (clip.deleteAfterPlay) {
+          runCatching { clip.file.delete() }
+        }
       }
     }
   }
 
-  private fun speakOfflineSegments(segments: List<String>) {
-    if (segments.isEmpty()) return
+  private suspend fun speakOfflineSegmentsAndAwait(segments: List<String>) {
+    val cleanSegments = segments.map { it.trim() }.filter { it.isNotEmpty() }
+    if (cleanSegments.isEmpty()) return
+    val waitStart = System.currentTimeMillis()
+    while (!ready && System.currentTimeMillis() - waitStart < 5_000L) {
+      delay(100L)
+    }
+    if (!ready) return
+    val deferred = CompletableDeferred<Unit>()
+    speakOfflineSegments(cleanSegments, completionDeferred = deferred)
+    try {
+      withTimeoutOrNull(90_000L) { deferred.await() }
+    } finally {
+      if (activeOfflineCompletion === deferred) {
+        activeOfflineCompletion = null
+      }
+    }
+  }
+
+  private fun speakOfflineSegments(
+    segments: List<String>,
+    completionDeferred: CompletableDeferred<Unit>? = null,
+  ) {
+    if (segments.isEmpty()) {
+      completionDeferred?.complete(Unit)
+      return
+    }
     if (!ready) {
       pendingOfflineSegments = segments
+      completionDeferred?.complete(Unit)
       return
     }
     // Refresh voice selection in case online state changed so Neural voice is picked when online
     configureBestVoices()
 
-    val engine = tts ?: return
+    val engine = tts
+    if (engine == null) {
+      completionDeferred?.complete(Unit)
+      return
+    }
     engine.setSpeechRate(currentSettings.speechRate)
     engine.setPitch(currentSettings.speechPitch)
     engine.stop()
+    activeOfflineCompletion?.complete(Unit)
+    activeOfflineCompletion = completionDeferred
     _isSpeaking.value = true
 
     val cleanSegments = segments.map { it.trim() }.filter { it.isNotEmpty() }
     if (cleanSegments.isEmpty()) {
       _isSpeaking.value = false
+      activeOfflineCompletion?.complete(Unit)
+      activeOfflineCompletion = null
       return
     }
 
@@ -830,7 +1102,7 @@ class TtsHelper(context: Context) {
   }
 
   private fun cleanSpeechText(raw: String): String {
-    return raw
+    return stripSquareBracketNotes(raw)
       .replace("—", ", ")
       .replace("–", ", ")
       .replace("...", "। ")
@@ -862,6 +1134,8 @@ class TtsHelper(context: Context) {
   fun stop() {
     pendingOfflineSegments = null
     currentBatchPrefix = ""
+    activeOfflineCompletion?.complete(Unit)
+    activeOfflineCompletion = null
     activeJob?.cancel()
     activeJob = null
     aiVoiceEngine.stopPlayback()

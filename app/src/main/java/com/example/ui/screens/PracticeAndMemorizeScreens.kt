@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,11 +28,14 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,11 +43,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,6 +61,7 @@ import com.example.ui.components.ThemedCard
 import com.example.ui.components.ThemedOptionCard
 import com.example.ui.components.ThemedTopBar
 import com.example.ui.theme.LocalAppThemeSpec
+import com.example.ui.viewmodel.MemorizeAutoPhase
 import com.example.ui.viewmodel.MemorizeUiState
 import com.example.ui.viewmodel.PracticeUiState
 
@@ -432,10 +440,20 @@ private fun DeckTile(
   }
 }
 
+private val MEMORIZE_WAIT_PRESETS = listOf(2, 3, 4, 5, 7, 10)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MemorizeDeckScreen(
   state: MemorizeUiState,
+  isSpeaking: Boolean = false,
+  isSynthesizing: Boolean = false,
   onBack: () -> Unit,
+  onSpeakCard: () -> Unit = {},
+  onStopSpeaking: () -> Unit = {},
+  onToggleAutoRead: () -> Unit = {},
+  onChangeAutoWaitSeconds: (Int) -> Unit = {},
+  onOpenVoiceStudio: () -> Unit = {},
   onShowAnswer: () -> Unit,
   onRate: (Boolean) -> Unit,
   onBackToMemorize: () -> Unit,
@@ -443,6 +461,15 @@ fun MemorizeDeckScreen(
   modifier: Modifier = Modifier,
 ) {
   val spec = LocalAppThemeSpec.current
+  val view = LocalView.current
+
+  DisposableEffect(view, state.autoReadActive, state.isComplete) {
+    val shouldKeepAwake = state.autoReadActive && !state.isComplete
+    view.keepScreenOn = shouldKeepAwake
+    onDispose {
+      view.keepScreenOn = false
+    }
+  }
 
   Column(
     modifier =
@@ -534,6 +561,173 @@ fun MemorizeDeckScreen(
         style = MaterialTheme.typography.titleLarge,
         color = MaterialTheme.colorScheme.onSurface,
       )
+
+      Spacer(Modifier.height(14.dp))
+      val audioActive = isSpeaking || isSynthesizing
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Surface(
+          modifier =
+            Modifier.heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(spec.layout.buttonCornerRadius))
+              .clickable {
+                if (audioActive && !state.autoReadActive) onStopSpeaking() else onSpeakCard()
+              }
+              .testTag("memorize_tts_btn"),
+          shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+          color = if (audioActive) spec.semantic.tint else MaterialTheme.colorScheme.surfaceVariant,
+          border = BorderStroke(1.dp, spec.semantic.borderSubtle),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (isSynthesizing) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            } else {
+              Icon(
+                imageVector =
+                  if (isSpeaking && !state.autoReadActive) Icons.Filled.Stop
+                  else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = if (isSpeaking && !state.autoReadActive) "Stop audio" else "Listen",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            }
+            Text(
+              text =
+                when {
+                  isSynthesizing -> "Loading…"
+                  isSpeaking && !state.autoReadActive -> "Stop"
+                  else -> "শুনুন"
+                },
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
+
+        Surface(
+          modifier =
+            Modifier.heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(spec.layout.buttonCornerRadius))
+              .clickable(onClick = onToggleAutoRead)
+              .testTag("memorize_autoread_btn"),
+          shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+          color = if (state.autoReadActive) spec.semantic.tint else MaterialTheme.colorScheme.surface,
+          border =
+            BorderStroke(
+              1.dp,
+              if (state.autoReadActive) MaterialTheme.colorScheme.primary else spec.semantic.borderSubtle,
+            ),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = if (state.autoReadActive) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+              contentDescription = if (state.autoReadActive) "অটো-রিড বন্ধ করুন" else "অটো-রিড চালু করুন",
+              tint =
+                if (state.autoReadActive) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = if (state.autoReadActive) "অটো-রিড: ON" else "অটো-রিড: OFF",
+              style = MaterialTheme.typography.labelLarge,
+              color =
+                if (state.autoReadActive) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+
+        Surface(
+          modifier =
+            Modifier.size(48.dp)
+              .clip(RoundedCornerShape(spec.layout.buttonCornerRadius))
+              .clickable(onClick = onOpenVoiceStudio)
+              .testTag("memorize_voice_studio_btn"),
+          shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          border = BorderStroke(1.dp, spec.semantic.borderSubtle),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Filled.RecordVoiceOver,
+              contentDescription = "Voice Studio settings",
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+      }
+
+      AnimatedVisibility(visible = state.autoReadActive) {
+        val statusText =
+          when (state.autoPhase) {
+            MemorizeAutoPhase.READING_QUESTION -> "প্রশ্ন পড়া হচ্ছে…"
+            MemorizeAutoPhase.WAITING_FOR_ANSWER ->
+              "মনে মনে ভাবুন · উত্তরের জন্য অপেক্ষা: ${state.autoCountdownSeconds}s"
+            MemorizeAutoPhase.READING_ANSWER -> "সঠিক উত্তর পড়া হচ্ছে…"
+            MemorizeAutoPhase.IDLE -> "হ্যান্ডস-ফ্রি অটো-রিড চালু আছে…"
+          }
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = spec.semantic.tint,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+          modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("memorize_autoread_status"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Schedule,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = statusText,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
+      }
+
+      Spacer(Modifier.height(10.dp))
+      Text(
+        text = "অটো-রিডে প্রশ্ন বলার পর উত্তর বলার আগে বিরতি (${state.autoWaitSeconds}s):",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Spacer(Modifier.height(4.dp))
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        MEMORIZE_WAIT_PRESETS.forEach { sec ->
+          val selected = state.autoWaitSeconds == sec
+          FilterChip(
+            selected = selected,
+            onClick = { onChangeAutoWaitSeconds(sec) },
+            label = { Text("${sec}s") },
+            modifier = Modifier.testTag("memorize_wait_chip_$sec"),
+          )
+        }
+      }
 
       AnimatedVisibility(visible = state.answerShown) {
         val letter = OPTION_LETTERS.getOrElse(q.answerIndex) { "" }

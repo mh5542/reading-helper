@@ -27,6 +27,7 @@ data class AudioManifestDocument(
 
 object DownloadsAudioExporter {
   const val ROOT_FOLDER = "MCQ_Trainer_Audio"
+  const val SHARED_PHRASES_FOLDER = "_Shared_Phrases"
   const val INDEX_FILE_NAME = "mcq_audio_index.json"
 
   fun suggestedInitialDownloadsUri(): Uri {
@@ -37,9 +38,10 @@ object DownloadsAudioExporter {
   }
 
   fun sanitizeName(raw: String, fallback: String = "MCQ_Audio"): String {
+    val trimmed = raw.trim()
+    if (trimmed == SHARED_PHRASES_FOLDER) return SHARED_PHRASES_FOLDER
     val cleaned =
-      raw
-        .trim()
+      trimmed
         .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
         .replace(Regex("_+"), "_")
         .trim('_')
@@ -47,7 +49,7 @@ object DownloadsAudioExporter {
   }
 
   fun extractSnippet(questionText: String): String {
-    return questionText
+    return com.example.tts.TtsHelper.stripSquareBracketNotes(questionText)
       .trim()
       .replace(Regex("[\\\\/:*?\"<>|\\n\\r\\s]+"), "_")
       .replace(Regex("_+"), "_")
@@ -58,6 +60,13 @@ object DownloadsAudioExporter {
   fun displayLocation(subfolderName: String): String {
     val safeSub = sanitizeName(subfolderName)
     return "Downloads/$ROOT_FOLDER/$safeSub/"
+  }
+
+  fun buildSharedClipFileName(sharedKey: String, extension: String): String {
+    val safeKey =
+      sharedKey.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').ifBlank { "shared" }
+    val safeExt = extension.lowercase().trimStart('.').ifBlank { "wav" }
+    return "$safeKey.$safeExt"
   }
 
   fun buildClipFileName(

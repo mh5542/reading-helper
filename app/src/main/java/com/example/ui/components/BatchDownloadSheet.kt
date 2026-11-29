@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.audio.BatchAudioScope
 import com.example.audio.BatchAudioTarget
 import com.example.audio.BatchDownloadState
 import com.example.audio.BatchVoiceMode
@@ -64,11 +65,13 @@ fun BatchDownloadBottomSheet(
   availableTargets: List<BatchAudioTarget>,
   selectedTarget: BatchAudioTarget?,
   selectedMode: BatchVoiceMode,
+  selectedScope: BatchAudioScope = BatchAudioScope.ALL_MCQ_AND_FLASHCARD,
   voiceSettings: VoiceSettings,
   downloadState: BatchDownloadState,
   onSelectTarget: (BatchAudioTarget) -> Unit,
   onPickExternalJsonFile: () -> Unit,
   onSelectMode: (BatchVoiceMode) -> Unit,
+  onSelectScope: (BatchAudioScope) -> Unit = {},
   onAddApiKey: (label: String, key: String) -> Unit,
   onSelectApiKey: (String) -> Unit,
   onDeleteApiKey: (String) -> Unit,
@@ -213,6 +216,47 @@ fun BatchDownloadBottomSheet(
               "লাইব্রেরিতে এখনো কোনো প্রশ্ন ইমপোর্ট করা হয়নি। উপরে 'ফোন স্টোরেজ থেকে .json ফাইল বেছে নিন' বাটনে ট্যাপ করে সরাসরি যেকোনো JSON ফাইলের অডিও ডাউনলোড করতে পারেন।",
             style = MaterialTheme.typography.bodyMedium,
           )
+        }
+      }
+
+      // Audio Content Scope Selector
+      Text(
+        text = "অডিও ধরন বেছে নিন (MCQ / ফ্ল্যাশকার্ড)",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      ThemedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          BatchAudioScope.entries.forEach { scope ->
+            val selected = selectedScope == scope
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable(enabled = !downloadState.isRunning) { onSelectScope(scope) }
+                  .padding(vertical = 4.dp)
+                  .testTag("batch_sheet_scope_${scope.name.lowercase()}"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              RadioButton(
+                selected = selected,
+                onClick = if (!downloadState.isRunning) ({ onSelectScope(scope) }) else null,
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = scope.label,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = scope.subtitle,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
         }
       }
 
@@ -469,7 +513,7 @@ fun BatchDownloadBottomSheet(
               !hasTarget -> "ডাউনলোডের জন্য একটি ফোল্ডার/ফাইল বেছে নিন"
               !hasKeyIfGemini -> "আগে Gemini API Key যোগ করুন (অন্যথায় ডাউনলোড হবে না)"
               downloadState.needsApiKey -> "নতুন API Key দিয়ে বাকি অডিও ডাউনলোড করুন"
-              else -> "সব অডিও একসাথে ডাউনলোড (${selectedTarget!!.questions.size})"
+              else -> "${selectedScope.label} ডাউনলোড (${selectedTarget!!.questions.size})"
             }
           )
         }

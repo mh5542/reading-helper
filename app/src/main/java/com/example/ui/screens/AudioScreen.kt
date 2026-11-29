@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.FileOpen
@@ -44,11 +46,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.audio.BatchAudioScope
 import com.example.audio.BatchDownloadState
 import com.example.audio.BatchVoiceMode
 import com.example.audio.DownloadsAudioExporter
@@ -86,6 +94,7 @@ fun AudioScreen(
   onClearExternalAudioTarget: () -> Unit,
   onPickExternalJsonFile: () -> Unit,
   onSelectMode: (BatchVoiceMode) -> Unit,
+  onSelectScope: (BatchAudioScope) -> Unit = {},
   onAddApiKey: (label: String, key: String) -> Unit,
   onSelectApiKey: (String) -> Unit,
   onDeleteApiKey: (String) -> Unit,
@@ -106,6 +115,8 @@ fun AudioScreen(
   onOpenSettings: () -> Unit,
   onPickAudioSyncFolder: () -> Unit = {},
   onRefreshAudioFolderSync: () -> Unit = {},
+  onOnlineDownload: () -> Unit = {},
+  onOnlineSync: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val spec = LocalAppThemeSpec.current
@@ -134,7 +145,7 @@ fun AudioScreen(
             color = MaterialTheme.colorScheme.onBackground,
           )
           Text(
-            text = "যেকোনো ফোল্ডার বা JSON ফাইলের সব অডিও একসাথে Downloads ফোল্ডারে সেভ করুন।",
+            text = "যেকোনো ফোল্ডার বা JSON ফাইলের MCQ ও ফ্ল্যাশকার্ড অডিও একসাথে Downloads ফোল্ডারে সেভ করুন।",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -235,11 +246,26 @@ fun AudioScreen(
       )
     }
 
+    // Direct Pre-Connected Google Drive Online Library Sync Card (zero API key)
+    item {
+      AudioDriveSyncCard(
+        onlineLibraryEnabled = state.onlineLibraryEnabled,
+        isOnlineDownloading = state.isOnlineDownloading,
+        isOnlineSyncing = state.isOnlineSyncing || state.isSyncingDriveAudio,
+        driveError = state.driveAudioSyncError,
+        statusMessage = state.onlineLibraryStatusMessage,
+        isBusy = downloadState.isRunning,
+        onOnlineDownload = onOnlineDownload,
+        onOnlineSync = onOnlineSync,
+      )
+    }
+
     // Selected Target Card & Hierarchical Folder Browser
     if (externalTarget != null) {
       item {
         val dest = DownloadsAudioExporter.displayLocation(externalTarget.title)
-        val (syncedClips, totalClips) = state.syncedClipProgressFor(externalTarget.questions)
+        val (syncedClips, totalClips) =
+          state.syncedClipProgressForScope(externalTarget.questions, state.selectedBatchScope)
         ThemedCard(
           containerColor = spec.semantic.tint,
           borderColor = MaterialTheme.colorScheme.primary,
@@ -260,7 +286,8 @@ fun AudioScreen(
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = "${externalTarget.questions.size} টি প্রশ্ন (প্রশ্ন + সঠিক/ভুল) → $dest",
+                text =
+                  "${externalTarget.questions.size} টি প্রশ্ন (${state.selectedBatchScope.label}) → $dest",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -330,7 +357,8 @@ fun AudioScreen(
       item {
         if (effectiveTarget != null) {
           val dest = DownloadsAudioExporter.displayLocation(effectiveTarget.title)
-          val (syncedClips, totalClips) = state.syncedClipProgressFor(effectiveTarget.questions)
+          val (syncedClips, totalClips) =
+            state.syncedClipProgressForScope(effectiveTarget.questions, state.selectedBatchScope)
           ThemedCard(
             containerColor = spec.semantic.tint,
             borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
@@ -355,7 +383,8 @@ fun AudioScreen(
                   overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                  text = "${effectiveTarget.questions.size} টি প্রশ্ন (প্রশ্ন, সঠিক ও ভুল অংশসহ) → $dest",
+                  text =
+                    "${effectiveTarget.questions.size} টি প্রশ্ন (${state.selectedBatchScope.label}) → $dest",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 2,
@@ -394,7 +423,8 @@ fun AudioScreen(
           )
         }
         items(childFolders, key = { it.name }) { folder ->
-          val (fSynced, fTotal) = state.syncedClipProgressForChildFolder(folder.name)
+          val (fSynced, fTotal) =
+            state.syncedClipProgressForChildFolderInScope(folder.name, state.selectedBatchScope)
           AudioChildFolderRow(
             folder = folder,
             syncedClips = fSynced,
@@ -402,6 +432,50 @@ fun AudioScreen(
             enabled = !downloadState.isRunning,
             onClick = { onEnterAudioFolder(folder.name) },
           )
+        }
+      }
+    }
+
+    // Audio Content Scope Selector (All MCQ + Flashcard, Flashcard Only, MCQ Only)
+    item {
+      Text(
+        text = "অডিও ধরন বেছে নিন (MCQ / ফ্ল্যাশকার্ড)",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Spacer(Modifier.height(6.dp))
+      ThemedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          BatchAudioScope.entries.forEach { scope ->
+            val selected = state.selectedBatchScope == scope
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable(enabled = !downloadState.isRunning) { onSelectScope(scope) }
+                  .padding(vertical = 4.dp)
+                  .testTag("batch_scope_${scope.name.lowercase()}"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              RadioButton(
+                selected = selected,
+                onClick = if (!downloadState.isRunning) ({ onSelectScope(scope) }) else null,
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = scope.label,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = scope.subtitle,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
         }
       }
     }
@@ -666,7 +740,9 @@ fun AudioScreen(
       } else {
         val hasTarget = effectiveTarget != null && effectiveTarget.questions.isNotEmpty()
         val (syncedClips, totalClips) =
-          effectiveTarget?.let { state.syncedClipProgressFor(it.questions) } ?: (0 to 0)
+          effectiveTarget?.let {
+            state.syncedClipProgressForScope(it.questions, state.selectedBatchScope)
+          } ?: (0 to 0)
         val hasKeyIfGemini =
           state.selectedBatchMode != BatchVoiceMode.GEMINI_HUMAN_AI || voiceSettings.apiKeys.isNotEmpty()
         val hasKeyIfElevenLabs =
@@ -691,7 +767,7 @@ fun AudioScreen(
                 "সব অডিও ইতিমধ্যে সিঙ্ক আছে ($syncedClips/$totalClips) · যাচাই করুন"
               syncedClips > 0 ->
                 "বাকি ${totalClips - syncedClips}টি ক্লিপ ডাউনলোড ($syncedClips/$totalClips সিঙ্ক)"
-              else -> "সব অডিও (প্রশ্ন + সঠিক/ভুল) ডাউনলোড (${effectiveTarget!!.questions.size})"
+              else -> "${state.selectedBatchScope.label} ডাউনলোড (${effectiveTarget!!.questions.size})"
             },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -844,7 +920,7 @@ private fun AudioFolderSyncCard(
       OutlinedButton(
         onClick = onRefreshSync,
         enabled = !isBusy && !isSyncing,
-        modifier = Modifier.heightIn(min = 44.dp).testTag("audio_refresh_sync_btn"),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("audio_refresh_sync_btn"),
       ) {
         if (isSyncing) {
           CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -853,6 +929,104 @@ private fun AudioFolderSyncCard(
         }
         Spacer(Modifier.width(4.dp))
         Text("রিফ্রেশ")
+      }
+    }
+  }
+}
+
+@Composable
+private fun AudioDriveSyncCard(
+  onlineLibraryEnabled: Boolean,
+  isOnlineDownloading: Boolean,
+  isOnlineSyncing: Boolean,
+  driveError: String?,
+  statusMessage: String?,
+  isBusy: Boolean,
+  onOnlineDownload: () -> Unit,
+  onOnlineSync: () -> Unit,
+) {
+  val spec = LocalAppThemeSpec.current
+  val isSyncBusy = isOnlineDownloading || isOnlineSyncing
+
+  ThemedCard(
+    containerColor = if (onlineLibraryEnabled && driveError.isNullOrBlank()) spec.semantic.tint else MaterialTheme.colorScheme.surface,
+    borderColor =
+      when {
+        !driveError.isNullOrBlank() -> spec.semantic.danger
+        onlineLibraryEnabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+        else -> spec.semantic.borderSubtle
+      },
+    modifier = Modifier.fillMaxWidth().testTag("audio_drive_sync_card"),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.CloudDownload,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "গুগল ড্রাইভ অডিও ও প্রশ্ন (অনলাইন)",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text =
+            statusMessage
+              ?: "সরাসরি গুগল ড্রাইভ ফোল্ডার যুক্ত আছে। অনলাইন থেকে সব প্রশ্ন ও অডিও ডাউনলোড করুন বা নতুন ফাইল এলে সিনক্রোনাইজ করুন।",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+    if (!driveError.isNullOrBlank()) {
+      Spacer(Modifier.height(6.dp))
+      Text(
+        text = driveError,
+        style = MaterialTheme.typography.bodySmall,
+        color = spec.semantic.danger,
+        fontWeight = FontWeight.Medium,
+      )
+    }
+    Spacer(Modifier.height(10.dp))
+    Button(
+      onClick = onOnlineDownload,
+      enabled = !isBusy && !isSyncBusy,
+      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("audio_drive_download_btn"),
+      shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+    ) {
+      if (isOnlineDownloading) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(16.dp),
+          strokeWidth = 2.dp,
+          color = MaterialTheme.colorScheme.onPrimary,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text("ডাউনলোড হচ্ছে…")
+      } else {
+        Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("অনলাইন থেকে ডাউনলোড করুন")
+      }
+    }
+    Spacer(Modifier.height(8.dp))
+    FilledTonalButton(
+      onClick = onOnlineSync,
+      enabled = !isBusy && !isSyncBusy,
+      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("audio_drive_sync_btn"),
+      shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+    ) {
+      if (isOnlineSyncing) {
+        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(6.dp))
+        Text("সিনক্রোনাইজ হচ্ছে…")
+      } else {
+        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("সিনক্রোনাইজ")
       }
     }
   }

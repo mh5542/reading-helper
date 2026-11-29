@@ -15,15 +15,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +65,12 @@ fun ImportScreen(
   onPickJsonFiles: () -> Unit,
   onImportRawJson: (rawText: String, folderPath: String, onDone: (String) -> Unit) -> Unit,
   onOpenAiHelper: () -> Unit,
+  onlineLibraryEnabled: Boolean = false,
+  isOnlineDownloading: Boolean = false,
+  isOnlineSyncing: Boolean = false,
+  onlineStatusMessage: String? = null,
+  onOnlineDownload: () -> Unit = {},
+  onOnlineSync: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -163,12 +173,91 @@ fun ImportScreen(
       }
     }
 
+    val isOnlineBusy = isOnlineDownloading || isOnlineSyncing
+    ThemedCard(
+      containerColor =
+        if (onlineLibraryEnabled) spec.semantic.tint
+        else MaterialTheme.colorScheme.surface,
+      borderColor =
+        if (onlineLibraryEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+        else spec.semantic.borderSubtle,
+      modifier = Modifier.fillMaxWidth().testTag("import_drive_card"),
+    ) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.CloudDownload,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "অনলাইন লাইব্রেরি (Google Drive)",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text =
+              onlineStatusMessage
+                ?: "ড্রাইভ ফোল্ডারটি সরাসরি অ্যাপসে যুক্ত আছে। ক্লিক করলেই প্রশ্ন ও অডিও ডাউনলোড শুরু হবে এবং নতুন ফাইল এলে সিনক্রোনাইজের মাধ্যমে অটোমেটিক বাকি ফাইলগুলো ডাউনলোড হবে।",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+      Spacer(Modifier.height(12.dp))
+      Button(
+        onClick = onOnlineDownload,
+        enabled = !isImporting && !isOnlineBusy,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("import_online_download_btn"),
+        shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+      ) {
+        if (isOnlineDownloading) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(18.dp),
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.onPrimary,
+          )
+          Spacer(Modifier.width(8.dp))
+          Text("ডাউনলোড হচ্ছে…")
+        } else {
+          Icon(
+            imageVector = Icons.Filled.CloudDownload,
+            contentDescription = null,
+          )
+          Spacer(Modifier.width(8.dp))
+          Text("অনলাইন থেকে ডাউনলোড করুন")
+        }
+      }
+      Spacer(Modifier.height(8.dp))
+      FilledTonalButton(
+        onClick = onOnlineSync,
+        enabled = !isImporting && !isOnlineBusy,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("import_online_sync_btn"),
+        shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+      ) {
+        if (isOnlineSyncing) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(18.dp),
+            strokeWidth = 2.dp,
+          )
+          Spacer(Modifier.width(8.dp))
+          Text("সিনক্রোনাইজ হচ্ছে…")
+        } else {
+          Icon(Icons.Filled.Sync, contentDescription = null)
+          Spacer(Modifier.width(8.dp))
+          Text("সিনক্রোনাইজ")
+        }
+      }
+    }
+
     ThemedCard(containerColor = spec.semantic.tint, modifier = Modifier.fillMaxWidth()) {
       Text(text = "Auto-Refresh on Launch", style = MaterialTheme.typography.titleMedium)
       Spacer(Modifier.height(4.dp))
       Text(
         text =
-          "Once you choose a Source Folder, any new .json files you add to that folder on your phone are automatically scanned and imported whenever you open the app.",
+          "Once you choose a Phone Memory Source Folder or download from the connected Online Library, newly added files automatically sync when you open the app or tap সিনক্রোনাইজ.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )

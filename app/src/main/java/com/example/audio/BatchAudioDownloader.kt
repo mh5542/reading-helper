@@ -33,6 +33,34 @@ enum class BatchVoiceMode(val label: String, val subtitle: String) {
   ),
 }
 
+enum class BatchAudioScope(
+  val label: String,
+  val subtitle: String,
+  val clipsPerQuestion: Int,
+) {
+  ALL_MCQ_AND_FLASHCARD(
+    label = "সব (MCQ + ফ্ল্যাশকার্ড)",
+    subtitle = "MCQ ও ফ্ল্যাশকার্ড সব অডিও নামবে — ‘সঠিক/ভুল’ কমন কথা, একই উত্তর ও ব্যাখ্যা একবারই ডাউনলোড হয়ে সব জায়গায় ব্যবহার হবে।",
+    clipsPerQuestion = 5,
+  ),
+  FLASHCARD_ONLY(
+    label = "শুধু ফ্ল্যাশকার্ড (মুখস্ত)",
+    subtitle = "মুখস্ত করার জন্য প্রতিটি ফ্ল্যাশকার্ডের প্রশ্ন, উত্তর ও ব্যাখ্যা (একই অংশ একবারই) ডাউনলোড হবে।",
+    clipsPerQuestion = 2,
+  ),
+  MCQ_ONLY(
+    label = "শুধু MCQ (প্র্যাকটিস)",
+    subtitle = "MCQ প্রশ্ন, উত্তর ও ব্যাখ্যা নামবে — কমন ‘সঠিক/ভুল’ কথাগুলো শুধু একবারই ডাউনলোড হবে।",
+    clipsPerQuestion = 3,
+  );
+
+  val includesMcq: Boolean
+    get() = this == ALL_MCQ_AND_FLASHCARD || this == MCQ_ONLY
+
+  val includesFlashcard: Boolean
+    get() = this == ALL_MCQ_AND_FLASHCARD || this == FLASHCARD_ONLY
+}
+
 data class BatchAudioTarget(
   val title: String,
   val pathSegments: List<String>,
@@ -92,12 +120,13 @@ class BatchAudioDownloader(
     elevenLabsIntervalSeconds: Int = 3,
     onRotateElevenLabsKey: (String) -> Unit = {},
     persistedAudioFolderUri: String = "",
+    contentScope: BatchAudioScope = BatchAudioScope.MCQ_ONLY,
   ) =
     withContext(Dispatchers.IO) {
       val questions = target.questions
       val subfolderName = DownloadsAudioExporter.sanitizeName(target.title, "MCQ_Audio")
       val displayFolder = DownloadsAudioExporter.displayLocation(subfolderName)
-      val manifestEntries = mutableListOf<AudioIndexEntry>()
+      val estimatedTotal = questions.size * contentScope.clipsPerQuestion
 
     if (questions.isEmpty()) {
       _state.value =
@@ -119,7 +148,7 @@ class BatchAudioDownloader(
             isRunning = false,
             targetTitle = target.title,
             outputFolderDisplay = displayFolder,
-            totalCount = questions.size * 3,
+            totalCount = estimatedTotal,
             needsApiKey = true,
             engineNote =
               "জেমিনি হিউম্যান এআই দিয়ে ডাউনলোড করতে অন্তত একটি Gemini API Key যোগ করুন। (ন্যাচারাল এইচডি দিয়ে ডাউনলোড করা হয়নি)",
@@ -133,7 +162,7 @@ class BatchAudioDownloader(
             isRunning = false,
             targetTitle = target.title,
             outputFolderDisplay = displayFolder,
-            totalCount = questions.size * 3,
+            totalCount = estimatedTotal,
             engineNote =
               "ইন্টারনেট সংযোগ নেই। জেমিনি হিউম্যান এআই-এর জন্য ইন্টারনেট সংযোগ চালু করে আবার চেষ্টা করুন।",
             isFinished = true,
@@ -149,7 +178,7 @@ class BatchAudioDownloader(
             isRunning = false,
             targetTitle = target.title,
             outputFolderDisplay = displayFolder,
-            totalCount = questions.size * 3,
+            totalCount = estimatedTotal,
             needsApiKey = true,
             engineNote =
               "ElevenLabs দিয়ে ডাউনলোড করতে অন্তত একটি ElevenLabs API Key যোগ করুন। (অন্য কোনো মোডে পরিবর্তন করা হয়নি)",
@@ -163,7 +192,7 @@ class BatchAudioDownloader(
             isRunning = false,
             targetTitle = target.title,
             outputFolderDisplay = displayFolder,
-            totalCount = questions.size * 3,
+            totalCount = estimatedTotal,
             engineNote =
               "ইন্টারনেট সংযোগ নেই। ElevenLabs-এর জন্য ইন্টারনেট সংযোগ চালু করে আবার চেষ্টা করুন।",
             isFinished = true,
@@ -198,6 +227,20 @@ class BatchAudioDownloader(
     var statusNote: String? = null
     var madeLiveApiCallThisRun = false
 
+    fun findCachedForMode(script: String): File? {
+      if (script.isBlank()) return null
+      return when (mode) {
+        BatchVoiceMode.NATURAL_HD ->
+          aiEngine.findCachedDeviceTtsFile(script)
+            ?: aiEngine.findCachedExternalSyncAudioFile(script, listOf("wav", "mp3", "ogg", "m4a"))
+        BatchVoiceMode.ELEVEN_LABS_AI ->
+          aiEngine.findCachedElevenLabsAudioFile(script, elevenLabsVoiceId, elevenLabsModelId)
+        BatchVoiceMode.GEMINI_HUMAN_AI ->
+          aiEngine.findCachedGeminiAudioFile(script, voiceName)
+            ?: aiEngine.findCachedExternalSyncAudioFile(script, listOf("wav"))
+      }
+    }
+
     data class BatchClipTask(
       val questionIndex: Int,
       val questionText: String,
@@ -205,58 +248,234 @@ class BatchAudioDownloader(
       val snippetLabel: String,
       val aiScript: String,
       val deviceScript: String,
+      val exportSubfolderName: String = subfolderName,
+      val targetFileNameOverride: String? = null,
     )
 
-    val tasks =
-      questions.flatMapIndexed { qIdx, q ->
-        val correctOpt = q.options.getOrElse(q.answerIndex) { "" }
-        val correctFeedback =
+    val seenScriptHashes = HashSet<String>()
+    val tasks = mutableListOf<BatchClipTask>()
+    fun enqueueUniqueTask(task: BatchClipTask) {
+      if (task.aiScript.isBlank()) return
+      val hash = aiEngine.computeTextHash(task.aiScript)
+      if (!seenScriptHashes.add(hash)) return
+      tasks += task
+    }
+
+    questions.forEachIndexed { qIdx, q ->
+      val cleanQuestionPreview =
+        TtsHelper.stripSquareBracketNotes(q.question).ifBlank { q.question }
+      val correctOptRaw = q.options.getOrElse(q.answerIndex) { "" }
+      val cleanOpt = ttsHelper.buildCleanOptionScript(correctOptRaw)
+      val cleanExp = ttsHelper.buildCleanExplanationScript(q.explanation)
+      val fcLegacy = ttsHelper.buildFlashcardAnswerScript(q)
+      val fcLegacyCached = fcLegacy.isNotBlank() && findCachedForMode(fcLegacy) != null
+
+      if (contentScope.includesMcq) {
+        val qAiScript = ttsHelper.buildQuestionAiScript(q)
+        val qDevScript = ttsHelper.buildQuestionDeviceScript(q)
+        if (qAiScript.isNotBlank() || qDevScript.isNotBlank()) {
+          enqueueUniqueTask(
+            BatchClipTask(
+              questionIndex = qIdx,
+              questionText = q.question,
+              partFileTag = "1_প্রশ্ন",
+              snippetLabel = "প্রশ্ন ${qIdx + 1}: ${cleanQuestionPreview.take(56)}",
+              aiScript = qAiScript.ifBlank { qDevScript },
+              deviceScript = qDevScript.ifBlank { qAiScript },
+            )
+          )
+        }
+
+        val legacyCorrect =
           ttsHelper.buildFeedbackSpeechText(
             isCorrect = true,
-            correctOption = correctOpt,
+            correctOption = correctOptRaw,
             explanation = q.explanation,
           )
-        val wrongFeedback =
+        val legacyCorrectCached = findCachedForMode(legacyCorrect) != null
+        if (legacyCorrectCached) {
+          enqueueUniqueTask(
+            BatchClipTask(
+              questionIndex = qIdx,
+              questionText = q.question,
+              partFileTag = "2_সঠিক",
+              snippetLabel = "প্রশ্ন ${qIdx + 1} (সঠিক অংশ): ${legacyCorrect.take(52)}",
+              aiScript = legacyCorrect,
+              deviceScript = legacyCorrect,
+            )
+          )
+        } else {
+          enqueueUniqueTask(
+            BatchClipTask(
+              questionIndex = -1,
+              questionText = "",
+              partFileTag = "shared_correct",
+              snippetLabel = "কমন কথা (একবারই): ${TtsHelper.SHARED_CORRECT_PHRASE}",
+              aiScript = TtsHelper.SHARED_CORRECT_PHRASE,
+              deviceScript = TtsHelper.SHARED_CORRECT_PHRASE,
+              exportSubfolderName = DownloadsAudioExporter.SHARED_PHRASES_FOLDER,
+              targetFileNameOverride = "shared_correct",
+            )
+          )
+        }
+
+        val legacyWrong =
           ttsHelper.buildFeedbackSpeechText(
             isCorrect = false,
-            correctOption = correctOpt,
+            correctOption = correctOptRaw,
             explanation = q.explanation,
           )
-        listOf(
-          BatchClipTask(
-            questionIndex = qIdx,
-            questionText = q.question,
-            partFileTag = "1_প্রশ্ন",
-            snippetLabel = "প্রশ্ন ${qIdx + 1}: ${q.question.take(56)}",
-            aiScript = ttsHelper.buildQuestionAiScript(q),
-            deviceScript = ttsHelper.buildQuestionDeviceScript(q),
-          ),
-          BatchClipTask(
-            questionIndex = qIdx,
-            questionText = q.question,
-            partFileTag = "2_সঠিক",
-            snippetLabel = "প্রশ্ন ${qIdx + 1} (সঠিক অংশ): ${correctFeedback.take(52)}",
-            aiScript = correctFeedback,
-            deviceScript = correctFeedback,
-          ),
-          BatchClipTask(
-            questionIndex = qIdx,
-            questionText = q.question,
-            partFileTag = "3_ভুল",
-            snippetLabel = "প্রশ্ন ${qIdx + 1} (ভুল অংশ): ${wrongFeedback.take(52)}",
-            aiScript = wrongFeedback,
-            deviceScript = wrongFeedback,
-          ),
-        )
+        val legacyWrongCached = findCachedForMode(legacyWrong) != null
+        if (legacyWrongCached) {
+          enqueueUniqueTask(
+            BatchClipTask(
+              questionIndex = qIdx,
+              questionText = q.question,
+              partFileTag = "3_ভুল",
+              snippetLabel = "প্রশ্ন ${qIdx + 1} (ভুল অংশ): ${legacyWrong.take(52)}",
+              aiScript = legacyWrong,
+              deviceScript = legacyWrong,
+            )
+          )
+        } else {
+          if (cleanOpt.isNotBlank()) {
+            enqueueUniqueTask(
+              BatchClipTask(
+                questionIndex = -1,
+                questionText = "",
+                partFileTag = "shared_wrong_prefix",
+                snippetLabel = "কমন কথা (একবারই): ${TtsHelper.SHARED_WRONG_PREFIX_PHRASE}",
+                aiScript = TtsHelper.SHARED_WRONG_PREFIX_PHRASE,
+                deviceScript = TtsHelper.SHARED_WRONG_PREFIX_PHRASE,
+                exportSubfolderName = DownloadsAudioExporter.SHARED_PHRASES_FOLDER,
+                targetFileNameOverride = "shared_wrong_prefix",
+              )
+            )
+            if (fcLegacyCached && cleanExp.isNotBlank()) {
+              enqueueUniqueTask(
+                BatchClipTask(
+                  questionIndex = qIdx,
+                  questionText = q.question,
+                  partFileTag = "5_ফ্ল্যাশ_উত্তর",
+                  snippetLabel = "ফ্ল্যাশকার্ড ${qIdx + 1} (উত্তর): ${fcLegacy.take(48)}",
+                  aiScript = fcLegacy,
+                  deviceScript = fcLegacy,
+                )
+              )
+            } else {
+              enqueueUniqueTask(
+                BatchClipTask(
+                  questionIndex = qIdx,
+                  questionText = q.question,
+                  partFileTag = "5_উত্তর",
+                  snippetLabel = "প্রশ্ন ${qIdx + 1} (সঠিক উত্তর): ${cleanOpt.take(48)}",
+                  aiScript = cleanOpt,
+                  deviceScript = cleanOpt,
+                )
+              )
+            }
+          } else {
+            enqueueUniqueTask(
+              BatchClipTask(
+                questionIndex = -1,
+                questionText = "",
+                partFileTag = "shared_wrong",
+                snippetLabel = "কমন কথা (একবারই): ${TtsHelper.SHARED_WRONG_ONLY_PHRASE}",
+                aiScript = TtsHelper.SHARED_WRONG_ONLY_PHRASE,
+                deviceScript = TtsHelper.SHARED_WRONG_ONLY_PHRASE,
+                exportSubfolderName = DownloadsAudioExporter.SHARED_PHRASES_FOLDER,
+                targetFileNameOverride = "shared_wrong",
+              )
+            )
+          }
+        }
+
+        if (cleanExp.isNotBlank() && !legacyCorrectCached && !(legacyWrongCached && fcLegacyCached)) {
+          val expAlreadyCoveredByLegacyWrongOnly = legacyWrongCached && !legacyCorrectCached
+          if (!expAlreadyCoveredByLegacyWrongOnly || !legacyCorrectCached) {
+            enqueueUniqueTask(
+              BatchClipTask(
+                questionIndex = qIdx,
+                questionText = q.question,
+                partFileTag = "6_ব্যাখ্যা",
+                snippetLabel = "প্রশ্ন ${qIdx + 1} (ব্যাখ্যা): ${cleanExp.take(48)}",
+                aiScript = cleanExp,
+                deviceScript = cleanExp,
+              )
+            )
+          }
+        }
       }
 
-    val existingExportedFiles =
-      DownloadsAudioExporter.listExistingExportedFileNames(
-        context = context,
-        subfolderName = subfolderName,
-        persistedAudioFolderUri = persistedAudioFolderUri,
-      ).toMutableSet()
-    var lastFlushedManifestSize = 0
+      if (contentScope.includesFlashcard) {
+        val fcQAi = ttsHelper.buildFlashcardQuestionScript(q)
+        val fcQDev = ttsHelper.buildFlashcardQuestionDeviceScript(q)
+        if (fcQAi.isNotBlank() || fcQDev.isNotBlank()) {
+          enqueueUniqueTask(
+            BatchClipTask(
+              questionIndex = qIdx,
+              questionText = q.question,
+              partFileTag = "4_ফ্ল্যাশ_প্রশ্ন",
+              snippetLabel = "ফ্ল্যাশকার্ড ${qIdx + 1} (প্রশ্ন): ${cleanQuestionPreview.take(48)}",
+              aiScript = fcQAi.ifBlank { fcQDev },
+              deviceScript = fcQDev.ifBlank { fcQAi },
+            )
+          )
+        }
+        if (fcLegacy.isNotBlank()) {
+          if (fcLegacyCached) {
+            enqueueUniqueTask(
+              BatchClipTask(
+                questionIndex = qIdx,
+                questionText = q.question,
+                partFileTag = "5_ফ্ল্যাশ_উত্তর",
+                snippetLabel = "ফ্ল্যাশকার্ড ${qIdx + 1} (উত্তর): ${fcLegacy.take(48)}",
+                aiScript = fcLegacy,
+                deviceScript = fcLegacy,
+              )
+            )
+          } else {
+            if (cleanOpt.isNotBlank()) {
+              enqueueUniqueTask(
+                BatchClipTask(
+                  questionIndex = qIdx,
+                  questionText = q.question,
+                  partFileTag = "5_উত্তর",
+                  snippetLabel = "ফ্ল্যাশকার্ড ${qIdx + 1} (উত্তর): ${cleanOpt.take(48)}",
+                  aiScript = cleanOpt,
+                  deviceScript = cleanOpt,
+                )
+              )
+            }
+            if (cleanExp.isNotBlank()) {
+              enqueueUniqueTask(
+                BatchClipTask(
+                  questionIndex = qIdx,
+                  questionText = q.question,
+                  partFileTag = "6_ব্যাখ্যা",
+                  snippetLabel = "ফ্ল্যাশকার্ড ${qIdx + 1} (ব্যাখ্যা): ${cleanExp.take(48)}",
+                  aiScript = cleanExp,
+                  deviceScript = cleanExp,
+                )
+              )
+            }
+          }
+        }
+      }
+    }
+
+    val existingExportedByFolder = mutableMapOf<String, MutableSet<String>>()
+    fun existingFilesForFolder(folder: String): MutableSet<String> {
+      return existingExportedByFolder.getOrPut(folder) {
+        DownloadsAudioExporter.listExistingExportedFileNames(
+          context = context,
+          subfolderName = folder,
+          persistedAudioFolderUri = persistedAudioFolderUri,
+        ).toMutableSet()
+      }
+    }
+    val manifestEntriesByFolder = linkedMapOf<String, MutableList<AudioIndexEntry>>()
+    val lastFlushedSizesByFolder = mutableMapOf<String, Int>()
     var lastUiEmitAt = 0L
 
     _state.value =
@@ -525,14 +744,21 @@ class BatchAudioDownloader(
         }
 
         if (resolvedFile != null) {
+          val destFolder = task.exportSubfolderName
+          val ext = resolvedFile.extension.lowercase().ifBlank { "mp3" }
           val fileName =
-            DownloadsAudioExporter.buildClipFileName(
-              indexZeroBased = task.questionIndex,
-              questionText = task.questionText,
-              extension = resolvedFile.extension,
-              partLabel = task.partFileTag,
-            )
-          val alreadyInDest = resolvedFromCache && fileName in existingExportedFiles
+            if (task.targetFileNameOverride != null) {
+              DownloadsAudioExporter.buildSharedClipFileName(task.targetFileNameOverride, ext)
+            } else {
+              DownloadsAudioExporter.buildClipFileName(
+                indexZeroBased = task.questionIndex,
+                questionText = task.questionText,
+                extension = ext,
+                partLabel = task.partFileTag,
+              )
+            }
+          val folderExisting = existingFilesForFolder(destFolder)
+          val alreadyInDest = resolvedFromCache && fileName in folderExisting
           val exported =
             if (alreadyInDest) {
               true
@@ -540,11 +766,11 @@ class BatchAudioDownloader(
               DownloadsAudioExporter.exportToDownloadsFolder(
                 context = context,
                 sourceFile = resolvedFile,
-                subfolderName = subfolderName,
+                subfolderName = destFolder,
                 targetFileName = fileName,
                 persistedAudioFolderUri = persistedAudioFolderUri,
               ).also { ok ->
-                if (ok) existingExportedFiles += fileName
+                if (ok) folderExisting += fileName
               }
             }
           if (exported) {
@@ -556,19 +782,21 @@ class BatchAudioDownloader(
                 .ifBlank {
                   if (resolvedFile.extension.equals("mp3", ignoreCase = true)) "el_extsync" else "extsync"
                 }
-            manifestEntries +=
+            val folderManifest = manifestEntriesByFolder.getOrPut(destFolder) { mutableListOf() }
+            folderManifest +=
               AudioIndexEntry(
                 fileName = fileName,
                 textHash = textHash,
                 cacheTag = cacheTag,
                 ext = resolvedFile.extension.lowercase().ifBlank { "mp3" },
               )
-            if (!alreadyInDest && manifestEntries.size - lastFlushedManifestSize >= 25) {
-              lastFlushedManifestSize = manifestEntries.size
+            val prevFlushed = lastFlushedSizesByFolder[destFolder] ?: 0
+            if (!alreadyInDest && folderManifest.size - prevFlushed >= 25) {
+              lastFlushedSizesByFolder[destFolder] = folderManifest.size
               DownloadsAudioExporter.exportManifestIndex(
                 context = context,
-                subfolderName = subfolderName,
-                newEntries = manifestEntries.toList(),
+                subfolderName = destFolder,
+                newEntries = folderManifest.toList(),
                 persistedAudioFolderUri = persistedAudioFolderUri,
               )
             }
@@ -612,13 +840,16 @@ class BatchAudioDownloader(
         )
       throw e
     } finally {
-      if (manifestEntries.isNotEmpty() && manifestEntries.size > lastFlushedManifestSize) {
-        DownloadsAudioExporter.exportManifestIndex(
-          context = context,
-          subfolderName = subfolderName,
-          newEntries = manifestEntries.toList(),
-          persistedAudioFolderUri = persistedAudioFolderUri,
-        )
+      manifestEntriesByFolder.forEach { (destFolder, folderManifest) ->
+        val prevFlushed = lastFlushedSizesByFolder[destFolder] ?: 0
+        if (folderManifest.isNotEmpty() && folderManifest.size > prevFlushed) {
+          DownloadsAudioExporter.exportManifestIndex(
+            context = context,
+            subfolderName = destFolder,
+            newEntries = folderManifest.toList(),
+            persistedAudioFolderUri = persistedAudioFolderUri,
+          )
+        }
       }
     }
   }

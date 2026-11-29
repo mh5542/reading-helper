@@ -15,6 +15,8 @@ import com.example.data.model.ImportResult
 import com.example.data.model.McqQuestion
 import com.example.data.model.QuestionJsonDto
 import com.example.data.model.QuestionJsonNormalizer
+import com.example.drive.PublicDriveFolderClient
+import com.example.drive.PublicDriveWalkResult
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -35,10 +37,19 @@ data class RawImportItem(
   val jsonText: String,
 )
 
+data class DriveLibraryImportOutcome(
+  val folderLabel: String,
+  val walkResult: PublicDriveWalkResult,
+  val totalJsonFilesInDrive: Int,
+  val newJsonFilesDownloaded: Int,
+  val importResult: ImportResult,
+)
+
 class McqRepository(
   private val context: Context,
   private val dao: McqDao,
   private val prefs: PreferencesManager,
+  private val driveClient: PublicDriveFolderClient = PublicDriveFolderClient(),
 ) {
   private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
   private val dtoListAdapter =
@@ -57,20 +68,38 @@ class McqRepository(
 
   val selectedThemeId: Flow<String> = prefs.selectedThemeId
   val autoReadTts: Flow<Boolean> = prefs.autoReadTts
+  val memorizeAutoRead: Flow<Boolean> = prefs.memorizeAutoRead
+  val memorizeAutoWaitSeconds: Flow<Int> = prefs.memorizeAutoWaitSeconds
   val savedPath: Flow<List<String>> = prefs.savedPath
   val sourceFolderUri: Flow<String> = prefs.sourceFolderUri
   val audioFolderUri: Flow<String> = prefs.audioFolderUri
+  val driveSourceFolderUrl: Flow<String> = prefs.driveSourceFolderUrl
+  val driveAudioFolderUrl: Flow<String> = prefs.driveAudioFolderUrl
+  val onlineLibraryEnabled: Flow<Boolean> = prefs.onlineLibraryEnabled
+  val syncedDriveJsonFileIds: Flow<Set<String>> = prefs.syncedDriveJsonFileIds
   val voiceSettings: Flow<VoiceSettings> = prefs.voiceSettings
 
   suspend fun setThemeId(themeId: String) = prefs.setThemeId(themeId)
 
   suspend fun setAutoReadTts(enabled: Boolean) = prefs.setAutoReadTts(enabled)
 
+  suspend fun setMemorizeAutoRead(enabled: Boolean) = prefs.setMemorizeAutoRead(enabled)
+
+  suspend fun setMemorizeAutoWaitSeconds(seconds: Int) = prefs.setMemorizeAutoWaitSeconds(seconds)
+
   suspend fun setSavedPath(path: List<String>) = prefs.setSavedPath(path)
 
   suspend fun setSourceFolderUri(uriString: String) = prefs.setSourceFolderUri(uriString)
 
   suspend fun setAudioFolderUri(uriString: String) = prefs.setAudioFolderUri(uriString)
+
+  suspend fun setDriveSourceFolderUrl(url: String) = prefs.setDriveSourceFolderUrl(url)
+
+  suspend fun setDriveAudioFolderUrl(url: String) = prefs.setDriveAudioFolderUrl(url)
+
+  suspend fun setOnlineLibraryEnabled(enabled: Boolean) = prefs.setOnlineLibraryEnabled(enabled)
+
+  suspend fun clearSyncedDriveJsonFileIds() = prefs.setSyncedDriveJsonFileIds(emptySet())
 
   suspend fun setUseHumanAiVoice(enabled: Boolean) = prefs.setUseHumanAiVoice(enabled)
 
@@ -189,6 +218,68 @@ class McqRepository(
         return@withContext ImportResult(0, 0, 0, emptyList())
       }
       importStructuredItems(items)
+    }
+
+  suspend fun importFromPublicDriveFolder(urlOrId: String): Pair<String, ImportResult> =
+    withContext(Dispatchers.IO) {
+      val outcome = syncPublicDriveLibrary(urlOrId = urlOrId, onlyNewFiles = false)
+      outcome.folderLabel to outcome.importResult
+    }
+
+  suspend fun syncPublicDriveLibrary(
+    urlOrId: String = PublicDriveFolderClient.DEFAULT_PUBLIC_DRIVE_URL,
+    onlyNewFiles: Boolean,
+  ): DriveLibraryImportOutcome =
+    withContext(Dispatchers.IO) {
+      val walk = driveClient.walkRecursive(urlOrId)
+      val rootPrefix =
+        walk.rootTitle.trim().takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList()
+      val allJsonFiles =
+        walk.files.filter { file ->
+          file.name.endsWith(".json", ignoreCase = true) &&
+            !file.name.equals("mcq_audio_index.json", ignoreCase = true)
+        }
+      val hasAnyQuestionsInDb = dao.getAllQuestionsOnce().isNotEmpty()
+      val alreadySyncedIds =
+        if (onlyNewFiles && hasAnyQuestionsInDb) prefs.getSyncedDriveJsonFileIdsOnce()
+        else emptySet()
+      val targetFiles =
+        if (onlyNewFiles) allJsonFiles.filter { it.id !in alreadySyncedIds }
+        else allJsonFiles
+
+      val items = mutableListOf<RawImportItem>()
+      val downloadedIds = mutableListOf<String>()
+      for (file in targetFiles) {
+        val text = driveClient.downloadText(file.id) ?: continue
+        val dirSegments = file.pathSegments.dropLast(1)
+        val fileSegments = parseRelativePathSegments(file.name)
+        val fullSegments = rootPrefix + dirSegments + fileSegments
+        if (fullSegments.isNotEmpty()) {
+          items += RawImportItem(fullSegments, text)
+          downloadedIds += file.id
+        }
+      }
+      val label = walk.rootTitle.ifBlank { walk.rootFolderId }
+      val importResult =
+        if (items.isEmpty()) ImportResult(0, 0, 0, emptyList())
+        else importStructuredItems(items)
+
+      if (downloadedIds.isNotEmpty()) {
+        if (onlyNewFiles) {
+          prefs.addSyncedDriveJsonFileIds(downloadedIds)
+        } else {
+          prefs.setSyncedDriveJsonFileIds(downloadedIds.toSet())
+        }
+      }
+      prefs.setOnlineLibraryEnabled(true)
+
+      DriveLibraryImportOutcome(
+        folderLabel = label,
+        walkResult = walk,
+        totalJsonFilesInDrive = allJsonFiles.size,
+        newJsonFilesDownloaded = downloadedIds.size,
+        importResult = importResult,
+      )
     }
 
   private fun walkDocumentTree(

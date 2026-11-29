@@ -8,12 +8,14 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "mcq_prefs")
@@ -98,6 +100,12 @@ class PreferencesManager(private val context: Context) {
     private val KEY_AUTO_DOWNLOAD_IN_PRACTICE = booleanPreferencesKey("auto_download_audio_in_practice")
     private val KEY_SOURCE_FOLDER_URI = stringPreferencesKey("persisted_source_folder_uri")
     private val KEY_AUDIO_FOLDER_URI = stringPreferencesKey("persisted_audio_folder_uri")
+    private val KEY_DRIVE_SOURCE_FOLDER_URL = stringPreferencesKey("persisted_drive_source_folder_url")
+    private val KEY_DRIVE_AUDIO_FOLDER_URL = stringPreferencesKey("persisted_drive_audio_folder_url")
+    private val KEY_ONLINE_LIBRARY_ENABLED = booleanPreferencesKey("online_library_enabled")
+    private val KEY_SYNCED_DRIVE_JSON_IDS = stringSetPreferencesKey("synced_drive_json_file_ids")
+    private val KEY_MEMORIZE_AUTO_READ = booleanPreferencesKey("memorize_hands_free_auto_read")
+    private val KEY_MEMORIZE_AUTO_WAIT_SEC = intPreferencesKey("memorize_auto_wait_seconds")
     const val DEFAULT_THEME_ID = "nordic_teal"
   }
 
@@ -106,6 +114,12 @@ class PreferencesManager(private val context: Context) {
 
   val autoReadTts: Flow<Boolean> =
     context.dataStore.data.map { prefs -> prefs[KEY_AUTO_READ] ?: true }
+
+  val memorizeAutoRead: Flow<Boolean> =
+    context.dataStore.data.map { prefs -> prefs[KEY_MEMORIZE_AUTO_READ] ?: false }
+
+  val memorizeAutoWaitSeconds: Flow<Int> =
+    context.dataStore.data.map { prefs -> (prefs[KEY_MEMORIZE_AUTO_WAIT_SEC] ?: 4).coerceIn(2, 15) }
 
   val savedPath: Flow<List<String>> =
     context.dataStore.data.map { prefs ->
@@ -118,6 +132,18 @@ class PreferencesManager(private val context: Context) {
 
   val audioFolderUri: Flow<String> =
     context.dataStore.data.map { prefs -> prefs[KEY_AUDIO_FOLDER_URI] ?: "" }
+
+  val driveSourceFolderUrl: Flow<String> =
+    context.dataStore.data.map { prefs -> prefs[KEY_DRIVE_SOURCE_FOLDER_URL] ?: "" }
+
+  val driveAudioFolderUrl: Flow<String> =
+    context.dataStore.data.map { prefs -> prefs[KEY_DRIVE_AUDIO_FOLDER_URL] ?: "" }
+
+  val onlineLibraryEnabled: Flow<Boolean> =
+    context.dataStore.data.map { prefs -> prefs[KEY_ONLINE_LIBRARY_ENABLED] ?: false }
+
+  val syncedDriveJsonFileIds: Flow<Set<String>> =
+    context.dataStore.data.map { prefs -> prefs[KEY_SYNCED_DRIVE_JSON_IDS] ?: emptySet() }
 
   val voiceSettings: Flow<VoiceSettings> =
     context.dataStore.data.map { prefs ->
@@ -319,5 +345,41 @@ class PreferencesManager(private val context: Context) {
 
   suspend fun setAudioFolderUri(uriString: String) {
     context.dataStore.edit { prefs -> prefs[KEY_AUDIO_FOLDER_URI] = uriString }
+  }
+
+  suspend fun setDriveSourceFolderUrl(url: String) {
+    context.dataStore.edit { prefs -> prefs[KEY_DRIVE_SOURCE_FOLDER_URL] = url.trim() }
+  }
+
+  suspend fun setDriveAudioFolderUrl(url: String) {
+    context.dataStore.edit { prefs -> prefs[KEY_DRIVE_AUDIO_FOLDER_URL] = url.trim() }
+  }
+
+  suspend fun setOnlineLibraryEnabled(enabled: Boolean) {
+    context.dataStore.edit { prefs -> prefs[KEY_ONLINE_LIBRARY_ENABLED] = enabled }
+  }
+
+  suspend fun getSyncedDriveJsonFileIdsOnce(): Set<String> {
+    return syncedDriveJsonFileIds.first()
+  }
+
+  suspend fun addSyncedDriveJsonFileIds(ids: Collection<String>) {
+    if (ids.isEmpty()) return
+    context.dataStore.edit { prefs ->
+      val current = prefs[KEY_SYNCED_DRIVE_JSON_IDS] ?: emptySet()
+      prefs[KEY_SYNCED_DRIVE_JSON_IDS] = current + ids
+    }
+  }
+
+  suspend fun setSyncedDriveJsonFileIds(ids: Set<String>) {
+    context.dataStore.edit { prefs -> prefs[KEY_SYNCED_DRIVE_JSON_IDS] = ids }
+  }
+
+  suspend fun setMemorizeAutoRead(enabled: Boolean) {
+    context.dataStore.edit { prefs -> prefs[KEY_MEMORIZE_AUTO_READ] = enabled }
+  }
+
+  suspend fun setMemorizeAutoWaitSeconds(seconds: Int) {
+    context.dataStore.edit { prefs -> prefs[KEY_MEMORIZE_AUTO_WAIT_SEC] = seconds.coerceIn(2, 15) }
   }
 }

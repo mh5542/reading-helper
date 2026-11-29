@@ -10,6 +10,8 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.example.ai.AiVoiceEngine
 import com.example.data.model.McqQuestion
+import com.example.drive.PublicDriveFolderClient
+import com.example.drive.PublicDriveWalkResult
 import com.example.tts.TtsHelper
 import java.io.File
 import java.io.InputStream
@@ -23,21 +25,31 @@ data class AudioSyncResult(
   val folderLinked: Boolean = false,
   val linkedFolderLabel: String = "",
   val hasStalePermission: Boolean = false,
+  val driveLinked: Boolean = false,
+  val driveFolderLabel: String = "",
+  val driveError: String? = null,
 )
 
 class AudioFolderSyncManager(
   private val context: Context,
   private val aiVoiceEngine: AiVoiceEngine,
   private val ttsHelper: TtsHelper,
+  private val driveClient: PublicDriveFolderClient = PublicDriveFolderClient(),
 ) {
   private enum class ClipPart {
     QUESTION,
     CORRECT,
     WRONG,
+    FLASHCARD_QUESTION,
+    FLASHCARD_ANSWER,
+    OPTION_ANSWER,
+    EXPLANATION,
   }
 
   private sealed interface ParsedFilePattern {
     data class RawCache(val hash: String, val tag: String, val ext: String) : ParsedFilePattern
+
+    data class SharedPhrase(val phrase: String, val ext: String) : ParsedFilePattern
 
     data class QuestionClip(
       val indexOneBased: Int,
@@ -53,6 +65,10 @@ class AudioFolderSyncManager(
     val qHash: String,
     val cHash: String,
     val wHash: String,
+    val fcQHash: String,
+    val fcAHash: String,
+    val optHash: String,
+    val expHash: String,
     val folderHints: Set<String>,
   )
 
@@ -66,12 +82,23 @@ class AudioFolderSyncManager(
   companion object {
     private val SUPPORTED_AUDIO_EXTS = setOf("mp3", "wav", "ogg", "m4a")
     private val RAW_CACHE_REGEX = Regex("^([0-9a-f]{12,24})_([a-z0-9_]+)$", RegexOption.IGNORE_CASE)
+    private val SHARED_CORRECT_REGEX = Regex("^shared_correct$", RegexOption.IGNORE_CASE)
+    private val SHARED_WRONG_PREFIX_REGEX = Regex("^shared_wrong_prefix$", RegexOption.IGNORE_CASE)
+    private val SHARED_WRONG_ONLY_REGEX = Regex("^shared_wrong$", RegexOption.IGNORE_CASE)
     private val Q_PART1_FALLBACK = Regex("^question_(\\d+)_1_প্রশ্ন$", RegexOption.IGNORE_CASE)
     private val Q_PART1_MAIN = Regex("^(\\d+)_1_প্রশ্ন(?:_(.+))?$")
     private val Q_PART2_FALLBACK = Regex("^question_(\\d+)_2_সঠিক$", RegexOption.IGNORE_CASE)
     private val Q_PART2_MAIN = Regex("^(\\d+)_2_সঠিক(?:_(.+))?$")
     private val Q_PART3_FALLBACK = Regex("^question_(\\d+)_3_ভুল$", RegexOption.IGNORE_CASE)
     private val Q_PART3_MAIN = Regex("^(\\d+)_3_ভুল(?:_(.+))?$")
+    private val Q_PART4_FALLBACK = Regex("^question_(\\d+)_4_ফ্ল্যাশ_প্রশ্ন$", RegexOption.IGNORE_CASE)
+    private val Q_PART4_MAIN = Regex("^(\\d+)_4_ফ্ল্যাশ_প্রশ্ন(?:_(.+))?$")
+    private val Q_PART5_FALLBACK = Regex("^question_(\\d+)_5_ফ্ল্যাশ_উত্তর$", RegexOption.IGNORE_CASE)
+    private val Q_PART5_MAIN = Regex("^(\\d+)_5_ফ্ল্যাশ_উত্তর(?:_(.+))?$")
+    private val Q_PART5_OPT_FALLBACK = Regex("^question_(\\d+)_5_উত্তর$", RegexOption.IGNORE_CASE)
+    private val Q_PART5_OPT_MAIN = Regex("^(\\d+)_5_উত্তর(?:_(.+))?$")
+    private val Q_PART6_EXP_FALLBACK = Regex("^question_(\\d+)_6_ব্যাখ্যা$", RegexOption.IGNORE_CASE)
+    private val Q_PART6_EXP_MAIN = Regex("^(\\d+)_6_ব্যাখ্যা(?:_(.+))?$")
     private val Q_LEGACY_FALLBACK = Regex("^question_(\\d+)$", RegexOption.IGNORE_CASE)
     private val Q_LEGACY_MAIN = Regex("^(\\d+)_(.+)$")
   }
@@ -81,6 +108,9 @@ class AudioFolderSyncManager(
     externalTarget: BatchAudioTarget?,
     persistedAudioFolderUri: String,
     persistedSourceFolderUri: String = "",
+    persistedDriveAudioUrl: String = "",
+    persistedDriveSourceUrl: String = "",
+    preWalkedDriveResult: PublicDriveWalkResult? = null,
   ): AudioSyncResult =
     withContext(Dispatchers.IO) {
       val combinedQuestions =
@@ -114,6 +144,9 @@ class AudioFolderSyncManager(
       var folderLinked = false
       var linkedFolderLabel = ""
       var hasStalePermission = false
+      var driveLinked = false
+      var driveFolderLabel = ""
+      var driveError: String? = null
 
       // 1. Persisted SAF Audio Folder (survives uninstall+reinstall once re-picked via OpenDocumentTree)
       if (persistedAudioFolderUri.isNotBlank()) {
@@ -149,12 +182,60 @@ class AudioFolderSyncManager(
         }
       }
 
-      // 3. Accessible MediaStore.Downloads entries (same install / pre-Q / preserved entries)
+      // 3. Pre-walked Public Google Drive Result (reused from online JSON+Audio sync)
+      val preWalkedId = preWalkedDriveResult?.rootFolderId
+      if (preWalkedDriveResult != null) {
+        driveLinked = true
+        driveFolderLabel =
+          preWalkedDriveResult.rootTitle.ifBlank { preWalkedDriveResult.rootFolderId }
+        collectDriveWalkAudio(
+          walk = preWalkedDriveResult,
+          manifestsByKey = manifestByKey,
+          manifestsByFileName = manifestByFileName,
+          outAudios = discoveredAudios,
+        )
+      }
+
+      // 4. Public Google Drive Audio Folder (zero API key)
+      val driveAudioId = PublicDriveFolderClient.extractFolderId(persistedDriveAudioUrl)
+      if (persistedDriveAudioUrl.isNotBlank() && (preWalkedId == null || driveAudioId != preWalkedId)) {
+        runCatching {
+          scanPublicDriveFolder(
+            urlOrId = persistedDriveAudioUrl,
+            manifestsByKey = manifestByKey,
+            manifestsByFileName = manifestByFileName,
+            outAudios = discoveredAudios,
+          )
+        }.onSuccess { label ->
+          driveLinked = true
+          driveFolderLabel = label
+        }.onFailure { err ->
+          driveError = err.message ?: "গুগল ড্রাইভ ফোল্ডার পড়া যায়নি।"
+        }
+      }
+
+      // 5. Bonus scan of Public Google Drive Source Folder if user put audio alongside JSON there
+      val driveSourceId = PublicDriveFolderClient.extractFolderId(persistedDriveSourceUrl)
+      if (
+        persistedDriveSourceUrl.isNotBlank() &&
+          (driveSourceId == null || (driveSourceId != driveAudioId && driveSourceId != preWalkedId))
+      ) {
+        runCatching {
+          scanPublicDriveFolder(
+            urlOrId = persistedDriveSourceUrl,
+            manifestsByKey = manifestByKey,
+            manifestsByFileName = manifestByFileName,
+            outAudios = discoveredAudios,
+          )
+        }
+      }
+
+      // 5. Accessible MediaStore.Downloads entries (same install / pre-Q / preserved entries)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         scanMediaStoreDownloads(manifestByKey, manifestByFileName, discoveredAudios)
       }
 
-      // 4. Legacy external Downloads directory on pre-Q
+      // 6. Legacy external Downloads directory on pre-Q
       scanLegacyExternalDownloads(manifestByKey, manifestByFileName, discoveredAudios)
 
       var matchedCount = 0
@@ -209,6 +290,9 @@ class AudioFolderSyncManager(
         folderLinked = folderLinked,
         linkedFolderLabel = linkedFolderLabel,
         hasStalePermission = hasStalePermission,
+        driveLinked = driveLinked,
+        driveFolderLabel = driveFolderLabel,
+        driveError = driveError,
       )
     }
 
@@ -218,6 +302,13 @@ class AudioFolderSyncManager(
   ): Map<Long, Int> =
     withContext(Dispatchers.Default) {
       if (questions.isEmpty() || cachedHashes.isEmpty()) return@withContext emptyMap()
+      val sharedCorrectHash = aiVoiceEngine.computeTextHash(TtsHelper.SHARED_CORRECT_PHRASE)
+      val sharedWrongPrefixHash = aiVoiceEngine.computeTextHash(TtsHelper.SHARED_WRONG_PREFIX_PHRASE)
+      val sharedWrongOnlyHash = aiVoiceEngine.computeTextHash(TtsHelper.SHARED_WRONG_ONLY_PHRASE)
+      val sharedCorrectReady = sharedCorrectHash in cachedHashes
+      val sharedWrongPrefixReady = sharedWrongPrefixHash in cachedHashes
+      val sharedWrongOnlyReady = sharedWrongOnlyHash in cachedHashes
+
       val result = HashMap<Long, Int>(questions.size)
       for (q in questions) {
         val qHash = aiVoiceEngine.computeTextHash(ttsHelper.buildQuestionAiScript(q))
@@ -230,10 +321,59 @@ class AudioFolderSyncManager(
           aiVoiceEngine.computeTextHash(
             ttsHelper.buildFeedbackSpeechText(false, correctOpt, q.explanation)
           )
+        val optScript = ttsHelper.buildCleanOptionScript(correctOpt)
+        val expScript = ttsHelper.buildCleanExplanationScript(q.explanation)
+        val optHash = if (optScript.isNotBlank()) aiVoiceEngine.computeTextHash(optScript) else ""
+        val expReady = expScript.isBlank() || aiVoiceEngine.computeTextHash(expScript) in cachedHashes
+        val fcA = ttsHelper.buildFlashcardAnswerScript(q)
+        val fcAHash = if (fcA.isNotBlank()) aiVoiceEngine.computeTextHash(fcA) else ""
+
+        val qReady = qHash in cachedHashes
+        val cReady = (cHash in cachedHashes) || (sharedCorrectReady && expReady)
+        val wReady =
+          (wHash in cachedHashes) ||
+            if (optHash.isBlank()) {
+              sharedWrongOnlyReady && expReady
+            } else {
+              sharedWrongPrefixReady &&
+                ((optHash in cachedHashes && expReady) ||
+                  (fcAHash.isNotBlank() && fcAHash in cachedHashes))
+            }
+
         var count = 0
-        if (qHash in cachedHashes) count++
-        if (cHash in cachedHashes) count++
-        if (wHash in cachedHashes) count++
+        if (qReady) count++
+        if (cReady) count++
+        if (wReady) count++
+        if (count > 0) {
+          result[q.id] = count
+        }
+      }
+      result
+    }
+
+  suspend fun computeFlashcardSyncedCounts(
+    questions: List<McqQuestion>,
+    cachedHashes: Set<String>,
+  ): Map<Long, Int> =
+    withContext(Dispatchers.Default) {
+      if (questions.isEmpty() || cachedHashes.isEmpty()) return@withContext emptyMap()
+      val result = HashMap<Long, Int>(questions.size)
+      for (q in questions) {
+        val fcQ = ttsHelper.buildFlashcardQuestionScript(q)
+        val fcA = ttsHelper.buildFlashcardAnswerScript(q)
+        val optScript = ttsHelper.buildCleanOptionScript(q.options.getOrElse(q.answerIndex) { "" })
+        val expScript = ttsHelper.buildCleanExplanationScript(q.explanation)
+        val optReady = optScript.isBlank() || aiVoiceEngine.computeTextHash(optScript) in cachedHashes
+        val expReady = expScript.isBlank() || aiVoiceEngine.computeTextHash(expScript) in cachedHashes
+
+        var count = 0
+        if (fcQ.isNotBlank() && aiVoiceEngine.computeTextHash(fcQ) in cachedHashes) count++
+        if (
+          fcA.isNotBlank() &&
+            ((aiVoiceEngine.computeTextHash(fcA) in cachedHashes) || (optReady && expReady))
+        ) {
+          count++
+        }
         if (count > 0) {
           result[q.id] = count
         }
@@ -247,6 +387,10 @@ class AudioFolderSyncManager(
       val correctOpt = q.options.getOrElse(q.answerIndex) { "" }
       val cScript = ttsHelper.buildFeedbackSpeechText(true, correctOpt, q.explanation)
       val wScript = ttsHelper.buildFeedbackSpeechText(false, correctOpt, q.explanation)
+      val fcQScript = ttsHelper.buildFlashcardQuestionScript(q)
+      val fcAScript = ttsHelper.buildFlashcardAnswerScript(q)
+      val optScript = ttsHelper.buildCleanOptionScript(correctOpt)
+      val expScript = ttsHelper.buildCleanExplanationScript(q.explanation)
       val hints =
         buildSet {
           add(DownloadsAudioExporter.sanitizeName("All Library Questions"))
@@ -268,6 +412,10 @@ class AudioFolderSyncManager(
         qHash = aiVoiceEngine.computeTextHash(qScript),
         cHash = aiVoiceEngine.computeTextHash(cScript),
         wHash = aiVoiceEngine.computeTextHash(wScript),
+        fcQHash = if (fcQScript.isNotBlank()) aiVoiceEngine.computeTextHash(fcQScript) else "",
+        fcAHash = if (fcAScript.isNotBlank()) aiVoiceEngine.computeTextHash(fcAScript) else "",
+        optHash = if (optScript.isNotBlank()) aiVoiceEngine.computeTextHash(optScript) else "",
+        expHash = if (expScript.isNotBlank()) aiVoiceEngine.computeTextHash(expScript) else "",
         folderHints = hints,
       )
     }
@@ -282,6 +430,10 @@ class AudioFolderSyncManager(
     val parsed = parseFileNamePattern(audio.fileName) ?: return null
     return when (parsed) {
       is ParsedFilePattern.RawCache -> Triple(parsed.hash, parsed.tag, parsed.ext)
+      is ParsedFilePattern.SharedPhrase -> {
+        val tag = if (parsed.ext == "mp3") "el_extsync" else "extsync"
+        Triple(aiVoiceEngine.computeTextHash(parsed.phrase), tag, parsed.ext)
+      }
       is ParsedFilePattern.QuestionClip -> {
         val cleanSnippet = parsed.snippet.trim('_')
         val candidates =
@@ -317,6 +469,10 @@ class AudioFolderSyncManager(
             ClipPart.QUESTION -> chosen.qHash
             ClipPart.CORRECT -> chosen.cHash
             ClipPart.WRONG -> chosen.wHash
+            ClipPart.FLASHCARD_QUESTION -> chosen.fcQHash.ifBlank { return null }
+            ClipPart.FLASHCARD_ANSWER -> chosen.fcAHash.ifBlank { return null }
+            ClipPart.OPTION_ANSWER -> chosen.optHash.ifBlank { return null }
+            ClipPart.EXPLANATION -> chosen.expHash.ifBlank { return null }
           }
         val tag = if (parsed.ext == "mp3") "el_extsync" else "extsync"
         Triple(hash, tag, parsed.ext)
@@ -341,6 +497,16 @@ class AudioFolderSyncManager(
 
     // Strip duplicate MediaStore copy suffix like " (1)" before parsing
     val stem = rawStem.replace(Regex("\\s*\\(\\d+\\)$"), "").trim()
+
+    if (SHARED_CORRECT_REGEX.matches(stem)) {
+      return ParsedFilePattern.SharedPhrase(TtsHelper.SHARED_CORRECT_PHRASE, ext)
+    }
+    if (SHARED_WRONG_PREFIX_REGEX.matches(stem)) {
+      return ParsedFilePattern.SharedPhrase(TtsHelper.SHARED_WRONG_PREFIX_PHRASE, ext)
+    }
+    if (SHARED_WRONG_ONLY_REGEX.matches(stem)) {
+      return ParsedFilePattern.SharedPhrase(TtsHelper.SHARED_WRONG_ONLY_PHRASE, ext)
+    }
 
     Q_PART1_FALLBACK.matchEntire(stem)?.let { m ->
       return ParsedFilePattern.QuestionClip(
@@ -386,6 +552,70 @@ class AudioFolderSyncManager(
       return ParsedFilePattern.QuestionClip(
         indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
         part = ClipPart.WRONG,
+        snippet = m.groupValues[2],
+        ext = ext,
+      )
+    }
+    Q_PART4_FALLBACK.matchEntire(stem)?.let { m ->
+      return ParsedFilePattern.QuestionClip(
+        indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
+        part = ClipPart.FLASHCARD_QUESTION,
+        snippet = "",
+        ext = ext,
+      )
+    }
+    Q_PART4_MAIN.matchEntire(stem)?.let { m ->
+      return ParsedFilePattern.QuestionClip(
+        indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
+        part = ClipPart.FLASHCARD_QUESTION,
+        snippet = m.groupValues[2],
+        ext = ext,
+      )
+    }
+    Q_PART5_FALLBACK.matchEntire(stem)?.let { m ->
+      return ParsedFilePattern.QuestionClip(
+        indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
+        part = ClipPart.FLASHCARD_ANSWER,
+        snippet = "",
+        ext = ext,
+      )
+    }
+    Q_PART5_MAIN.matchEntire(stem)?.let { m ->
+      return ParsedFilePattern.QuestionClip(
+        indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
+        part = ClipPart.FLASHCARD_ANSWER,
+        snippet = m.groupValues[2],
+        ext = ext,
+      )
+    }
+    Q_PART5_OPT_FALLBACK.matchEntire(stem)?.let { m ->
+      return ParsedFilePattern.QuestionClip(
+        indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
+        part = ClipPart.OPTION_ANSWER,
+        snippet = "",
+        ext = ext,
+      )
+    }
+    Q_PART5_OPT_MAIN.matchEntire(stem)?.let { m ->
+      return ParsedFilePattern.QuestionClip(
+        indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
+        part = ClipPart.OPTION_ANSWER,
+        snippet = m.groupValues[2],
+        ext = ext,
+      )
+    }
+    Q_PART6_EXP_FALLBACK.matchEntire(stem)?.let { m ->
+      return ParsedFilePattern.QuestionClip(
+        indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
+        part = ClipPart.EXPLANATION,
+        snippet = "",
+        ext = ext,
+      )
+    }
+    Q_PART6_EXP_MAIN.matchEntire(stem)?.let { m ->
+      return ParsedFilePattern.QuestionClip(
+        indexOneBased = m.groupValues[1].toIntOrNull() ?: 1,
+        part = ClipPart.EXPLANATION,
         snippet = m.groupValues[2],
         ext = ext,
       )
@@ -621,6 +851,48 @@ class AudioFolderSyncManager(
                 openStream = { runCatching { file.inputStream() }.getOrNull() },
               )
           }
+        }
+      }
+    }
+  }
+
+  private fun scanPublicDriveFolder(
+    urlOrId: String,
+    manifestsByKey: MutableMap<String, AudioIndexEntry>,
+    manifestsByFileName: MutableMap<String, AudioIndexEntry>,
+    outAudios: MutableList<DiscoveredAudio>,
+  ): String {
+    val walk = driveClient.walkRecursive(urlOrId)
+    collectDriveWalkAudio(walk, manifestsByKey, manifestsByFileName, outAudios)
+    return walk.rootTitle.ifBlank { walk.rootFolderId }
+  }
+
+  private fun collectDriveWalkAudio(
+    walk: PublicDriveWalkResult,
+    manifestsByKey: MutableMap<String, AudioIndexEntry>,
+    manifestsByFileName: MutableMap<String, AudioIndexEntry>,
+    outAudios: MutableList<DiscoveredAudio>,
+  ) {
+    for (file in walk.files) {
+      val subfolder = file.parentFolderName.ifBlank { DownloadsAudioExporter.ROOT_FOLDER }
+      if (file.name.equals(DownloadsAudioExporter.INDEX_FILE_NAME, ignoreCase = true)) {
+        val raw = driveClient.downloadText(file.id)
+        if (!raw.isNullOrBlank()) {
+          DownloadsAudioExporter.parseManifestJson(raw).forEach { entry ->
+            manifestsByKey["$subfolder/${entry.fileName}"] = entry
+            manifestsByFileName[entry.fileName] = entry
+          }
+        }
+      } else {
+        val ext = file.name.substringAfterLast('.', "").lowercase()
+        if (ext in SUPPORTED_AUDIO_EXTS) {
+          outAudios +=
+            DiscoveredAudio(
+              fileName = file.name,
+              subfolderName = subfolder,
+              ext = ext,
+              openStream = { driveClient.openVerifiedAudioStream(file.id) },
+            )
         }
       }
     }

@@ -60,11 +60,17 @@ fun SettingsScreen(
   audioSyncMessage: String? = null,
   onPickAudioSyncFolder: () -> Unit = {},
   onRefreshAudioSync: () -> Unit = {},
+  persistedDriveSourceUrl: String = "",
+  isSyncingDriveSource: Boolean = false,
+  onRefreshDriveSourceFolder: () -> Unit = {},
+  persistedDriveAudioUrl: String = "",
   modifier: Modifier = Modifier,
 ) {
   val spec = LocalAppThemeSpec.current
   val hasSourceFolder = persistedSourceFolderUri.isNotBlank()
   val hasAudioFolder = persistedAudioFolderUri.isNotBlank()
+  val hasDriveSource = persistedDriveSourceUrl.isNotBlank()
+  val hasDriveAudio = persistedDriveAudioUrl.isNotBlank()
 
   Column(
     modifier =
@@ -196,6 +202,32 @@ fun SettingsScreen(
         Spacer(Modifier.width(8.dp))
         Text(if (hasSourceFolder) "Source Folder পরিবর্তন করুন" else "Source Folder বেছে নিন")
       }
+      if (hasDriveSource) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+          text = "Google Drive পাবলিক JSON ফোল্ডার সংযুক্ত আছে।",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+          onClick = onRefreshDriveSourceFolder,
+          enabled = !isSyncingDriveSource,
+          modifier =
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_refresh_drive_source_btn"),
+          shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+        ) {
+          if (isSyncingDriveSource) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text("ড্রাইভ রিফ্রেশ হচ্ছে...")
+          } else {
+            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Google Drive JSON রিফ্রেশ করুন")
+          }
+        }
+      }
     }
 
     // 3. Voice & Cached Clips Card
@@ -249,7 +281,7 @@ fun SettingsScreen(
           Spacer(Modifier.width(6.dp))
           Text(if (hasAudioFolder) "অডিও ফোল্ডার বদলান" else "অডিও ফোল্ডার সিঙ্ক করুন")
         }
-        if (hasAudioFolder) {
+        if (hasAudioFolder || hasDriveAudio) {
           OutlinedButton(
             onClick = onRefreshAudioSync,
             enabled = !isSyncingAudioFolder,

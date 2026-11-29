@@ -253,6 +253,8 @@ private fun McqTrainerAppRoot(
                 onResumePausedSession = viewModel::resumePausedSession,
                 onDiscardPausedSession = viewModel::discardPausedSession,
                 onDismissBanner = viewModel::clearStatusBanner,
+                onOnlineDownload = viewModel::downloadOnlineLibrary,
+                onOnlineSync = { viewModel.syncOnlineLibrary(silent = false) },
               )
 
             AppScreen.FOLDERS ->
@@ -281,6 +283,7 @@ private fun McqTrainerAppRoot(
                   batchJsonPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
                 },
                 onSelectMode = viewModel::selectBatchMode,
+                onSelectScope = viewModel::selectBatchScope,
                 onAddApiKey = viewModel::addGeminiApiKey,
                 onSelectApiKey = viewModel::selectActiveApiKey,
                 onDeleteApiKey = viewModel::deleteGeminiApiKey,
@@ -305,6 +308,8 @@ private fun McqTrainerAppRoot(
                   )
                 },
                 onRefreshAudioFolderSync = { viewModel.refreshAudioFolderSync(silent = false) },
+                onOnlineDownload = viewModel::downloadOnlineLibrary,
+                onOnlineSync = { viewModel.syncOnlineLibrary(silent = false) },
               )
 
             AppScreen.IMPORT ->
@@ -330,6 +335,12 @@ private fun McqTrainerAppRoot(
                 },
                 onImportRawJson = viewModel::importRawJsonText,
                 onOpenAiHelper = { viewModel.setAiHelperSheetVisible(true) },
+                onlineLibraryEnabled = uiState.onlineLibraryEnabled,
+                isOnlineDownloading = uiState.isOnlineDownloading,
+                isOnlineSyncing = uiState.isOnlineSyncing,
+                onlineStatusMessage = uiState.onlineLibraryStatusMessage,
+                onOnlineDownload = viewModel::downloadOnlineLibrary,
+                onOnlineSync = { viewModel.syncOnlineLibrary(silent = false) },
               )
 
             AppScreen.THEMES ->
@@ -375,6 +386,10 @@ private fun McqTrainerAppRoot(
                   )
                 },
                 onRefreshAudioSync = { viewModel.refreshAudioFolderSync(silent = false) },
+                persistedDriveSourceUrl = uiState.persistedDriveSourceUrl,
+                isSyncingDriveSource = uiState.isSyncingDriveSource,
+                onRefreshDriveSourceFolder = { viewModel.refreshDriveSourceFolder(silent = false) },
+                persistedDriveAudioUrl = uiState.persistedDriveAudioUrl,
               )
 
             AppScreen.PRACTICE ->
@@ -407,7 +422,14 @@ private fun McqTrainerAppRoot(
               uiState.memorize?.let { mState ->
                 MemorizeDeckScreen(
                   state = mState,
+                  isSpeaking = isSpeaking,
+                  isSynthesizing = isSynthesizing,
                   onBack = viewModel::handleBackPress,
+                  onSpeakCard = viewModel::speakCurrentFlashcard,
+                  onStopSpeaking = viewModel::stopSpeaking,
+                  onToggleAutoRead = viewModel::toggleMemorizeAutoRead,
+                  onChangeAutoWaitSeconds = viewModel::setMemorizeAutoWaitSeconds,
+                  onOpenVoiceStudio = { viewModel.setVoiceStudioSheetVisible(true) },
                   onShowAnswer = viewModel::showMemorizeAnswer,
                   onRate = viewModel::rateMemorizeCard,
                   onBackToMemorize = { viewModel.closeMemorizeDeck(toLibrary = false) },
@@ -508,6 +530,7 @@ private fun McqTrainerAppRoot(
       availableTargets = uiState.batchTargets,
       selectedTarget = uiState.selectedBatchTarget,
       selectedMode = uiState.selectedBatchMode,
+      selectedScope = uiState.selectedBatchScope,
       voiceSettings = uiState.voiceSettings,
       downloadState = batchDownloadState,
       onSelectTarget = viewModel::selectBatchTarget,
@@ -515,6 +538,7 @@ private fun McqTrainerAppRoot(
         batchJsonPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
       },
       onSelectMode = viewModel::selectBatchMode,
+      onSelectScope = viewModel::selectBatchScope,
       onAddApiKey = viewModel::addGeminiApiKey,
       onSelectApiKey = viewModel::selectActiveApiKey,
       onDeleteApiKey = viewModel::deleteGeminiApiKey,

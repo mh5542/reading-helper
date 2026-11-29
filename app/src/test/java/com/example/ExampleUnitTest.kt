@@ -251,9 +251,197 @@ class ExampleUnitTest {
       MainUiState(
         allQuestions = listOf(q1, q2),
         syncedClipsByQuestionId = mapOf(11L to 3, 12L to 1),
+        syncedFlashcardClipsByQuestionId = mapOf(11L to 2, 12L to 1),
       )
     assertEquals(4 to 6, state.syncedClipProgressFor(listOf(q1, q2)))
     assertEquals(3 to 3, state.syncedClipProgressForChildFolder("Bangla"))
     assertEquals(1 to 3, state.syncedClipProgressForChildFolder("English"))
+
+    assertEquals(
+      3 to 4,
+      state.syncedClipProgressForScope(listOf(q1, q2), com.example.audio.BatchAudioScope.FLASHCARD_ONLY),
+    )
+    assertEquals(
+      7 to 10,
+      state.syncedClipProgressForScope(
+        listOf(q1, q2),
+        com.example.audio.BatchAudioScope.ALL_MCQ_AND_FLASHCARD,
+      ),
+    )
+    assertEquals(
+      2 to 2,
+      state.syncedClipProgressForChildFolderInScope(
+        "Bangla",
+        com.example.audio.BatchAudioScope.FLASHCARD_ONLY,
+      ),
+    )
+  }
+
+  @Test
+  fun squareBracketNotesAreStrippedFromAudioAndExportNames() {
+    assertEquals(
+      "বাংলাদেশের রাজধানী কোনটি?",
+      com.example.tts.TtsHelper.stripSquareBracketNotes(
+        "বাংলাদেশের রাজধানী কোনটি? [বিসিএস ৩৫তম]"
+      ),
+    )
+    assertEquals(
+      "সঠিক উত্তর ঢাকা।",
+      com.example.tts.TtsHelper.stripSquareBracketNotes(
+        "[গুরুত্বপূর্ণ] সঠিক উত্তর ঢাকা [সূত্র: বই [পৃষ্ঠা ১২]]।"
+      ),
+    )
+    val clipName =
+      DownloadsAudioExporter.buildClipFileName(
+        indexZeroBased = 0,
+        questionText = "[নোট] বাংলাদেশের রাজধানী কোনটি? [৩৫তম]",
+        extension = "mp3",
+        partLabel = "4_ফ্ল্যাশ_প্রশ্ন",
+      )
+    assertFalse(clipName.contains("নোট"))
+    assertFalse(clipName.contains("৩৫তম"))
+    assertTrue(clipName.startsWith("001_4_ফ্ল্যাশ_প্রশ্ন_"))
+  }
+
+  @Test
+  fun publicDriveFolderClientExtractsIdsAndParsesEmbeddedHtmlAndWalks() {
+    assertEquals(
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz123456",
+      com.example.drive.PublicDriveFolderClient.extractFolderId(
+        "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz123456?usp=drive_link"
+      ),
+    )
+    assertEquals(
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz123456",
+      com.example.drive.PublicDriveFolderClient.extractFolderId(
+        "https://drive.google.com/drive/u/0/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+      ),
+    )
+    assertEquals(
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz123456",
+      com.example.drive.PublicDriveFolderClient.extractFolderId(
+        "https://drive.google.com/embeddedfolderview?id=1AbCdEfGhIjKlMnOpQrStUvWxYz123456#list"
+      ),
+    )
+    assertEquals(
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz123456",
+      com.example.drive.PublicDriveFolderClient.extractFolderId("1AbCdEfGhIjKlMnOpQrStUvWxYz123456"),
+    )
+    assertNull(com.example.drive.PublicDriveFolderClient.extractFolderId("https://example.com/nope"))
+
+    val rootHtml =
+      """
+      <html>
+        <head><title>BCS Library - Google Drive</title></head>
+        <body>
+          <div class="flip-entry">
+            <a href="https://drive.google.com/drive/folders/1SubFolderId1234567890?usp=drive_link">
+              <div class="flip-entry-title">Bangla &amp; Lit</div>
+            </a>
+          </div>
+          <div class="flip-entry">
+            <a href="https://drive.google.com/file/d/1RootJsonFile123456789/view?usp=drive_link">
+              <div class="flip-entry-title">RootTest.json</div>
+            </a>
+          </div>
+        </body>
+      </html>
+      """.trimIndent()
+
+    val subHtml =
+      """
+      <html>
+        <head><title>Bangla &amp; Lit - Google Drive</title></head>
+        <body>
+          <div class="flip-entry">
+            <a href="https://drive.google.com/file/d/1SubJsonFile1234567890/view?usp=drive_link">
+              <div class="flip-entry-title">Sandhi.json</div>
+            </a>
+          </div>
+          <div class="flip-entry">
+            <a href="https://drive.google.com/file/d/1SubAudioFile123456789/view?usp=drive_link">
+              <div class="flip-entry-title">001_1_প্রশ্ন_test.mp3</div>
+            </a>
+          </div>
+        </body>
+      </html>
+      """.trimIndent()
+
+    val fakeTransport =
+      object : com.example.drive.DriveHttpTransport {
+        override fun fetchText(url: String): com.example.drive.DriveTextResponse =
+          when {
+            url.contains("1AbCdEfGhIjKlMnOpQrStUvWxYz123456") ->
+              com.example.drive.DriveTextResponse(200, "text/html", url, rootHtml)
+            url.contains("1SubFolderId1234567890") ->
+              com.example.drive.DriveTextResponse(200, "text/html", url, subHtml)
+            url.contains("1RootJsonFile123456789") ->
+              com.example.drive.DriveTextResponse(200, "application/json", url, "[{\"q\":\"Q1\",\"o\":[\"A\",\"B\"],\"a\":0}]")
+            else ->
+              com.example.drive.DriveTextResponse(200, "text/html", url, "<!DOCTYPE html><html>signin</html>")
+          }
+
+        override fun openStream(url: String): com.example.drive.DriveStreamResponse =
+          if (url.contains("1SubAudioFile123456789")) {
+            com.example.drive.DriveStreamResponse(
+              statusCode = 200,
+              contentType = "audio/mpeg",
+              finalUrl = url,
+              stream = java.io.ByteArrayInputStream(ByteArray(128) { 9 }),
+            )
+          } else {
+            com.example.drive.DriveStreamResponse(
+              statusCode = 200,
+              contentType = "text/html",
+              finalUrl = "https://accounts.google.com/ServiceLogin",
+              stream = java.io.ByteArrayInputStream("<html>login</html>".toByteArray()),
+            )
+          }
+      }
+
+    val client = com.example.drive.PublicDriveFolderClient(fakeTransport)
+    val walk =
+      client.walkRecursive("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz123456?usp=drive_link")
+    assertEquals("BCS Library", walk.rootTitle)
+    assertEquals(2, walk.visitedFolderCount)
+    assertEquals(3, walk.files.size)
+    assertEquals(listOf("RootTest.json"), walk.files[0].pathSegments)
+    assertEquals(listOf("Bangla & Lit", "Sandhi.json"), walk.files[1].pathSegments)
+    assertEquals("Bangla & Lit", walk.files[2].parentFolderName)
+
+    assertNotNull(client.downloadText("1RootJsonFile123456789"))
+    assertNull(client.downloadText("1SubAudioFile123456789")) // HTML blocked
+
+    val audioBytes = client.openVerifiedAudioStream("1SubAudioFile123456789")?.use { it.readBytes() }
+    assertNotNull(audioBytes)
+    assertEquals(128, audioBytes!!.size)
+    assertNull(client.openVerifiedAudioStream("1RootJsonFile123456789")) // HTML/login blocked
+  }
+
+  @Test
+  fun sharedPhraseFileNamingAndFolderConstantsWork() {
+    assertEquals("_Shared_Phrases", DownloadsAudioExporter.SHARED_PHRASES_FOLDER)
+    assertEquals(
+      "shared_correct.mp3",
+      DownloadsAudioExporter.buildSharedClipFileName("shared_correct", "mp3"),
+    )
+    assertEquals(
+      "shared_wrong_prefix.wav",
+      DownloadsAudioExporter.buildSharedClipFileName("shared_wrong_prefix", ".WAV"),
+    )
+  }
+
+  @Test
+  fun defaultPublicDriveUrlResolvesToExpectedFolderId() {
+    assertEquals(
+      com.example.drive.PublicDriveFolderClient.DEFAULT_PUBLIC_DRIVE_FOLDER_ID,
+      com.example.drive.PublicDriveFolderClient.extractFolderId(
+        com.example.drive.PublicDriveFolderClient.DEFAULT_PUBLIC_DRIVE_URL
+      ),
+    )
+    assertEquals(
+      "1WPIJu9GJ99i_1VbfQakckSPnoY4a0xAC",
+      com.example.drive.PublicDriveFolderClient.DEFAULT_PUBLIC_DRIVE_FOLDER_ID,
+    )
   }
 }
