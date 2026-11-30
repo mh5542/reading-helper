@@ -115,6 +115,7 @@ fun AudioScreen(
   onOpenSettings: () -> Unit,
   onPickAudioSyncFolder: () -> Unit = {},
   onRefreshAudioFolderSync: () -> Unit = {},
+  hasDownloadFolderPermission: Boolean = false,
   onOnlineDownload: () -> Unit = {},
   onOnlineSync: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -252,6 +253,10 @@ fun AudioScreen(
         onlineLibraryEnabled = state.onlineLibraryEnabled,
         isOnlineDownloading = state.isOnlineDownloading,
         isOnlineSyncing = state.isOnlineSyncing || state.isSyncingDriveAudio,
+        progressCompleted = state.onlineProgressCompleted,
+        progressTotal = state.onlineProgressTotal,
+        progressLabel = state.onlineProgressLabel,
+        hasDownloadFolderPermission = hasDownloadFolderPermission,
         driveError = state.driveAudioSyncError,
         statusMessage = state.onlineLibraryStatusMessage,
         isBusy = downloadState.isRunning,
@@ -282,8 +287,6 @@ fun AudioScreen(
                 text = externalTarget.title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
               )
               Text(
                 text =
@@ -379,8 +382,6 @@ fun AudioScreen(
                   text = "নির্বাচিত ফোল্ডার: ${effectiveTarget.title}",
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                   text =
@@ -939,6 +940,10 @@ private fun AudioDriveSyncCard(
   onlineLibraryEnabled: Boolean,
   isOnlineDownloading: Boolean,
   isOnlineSyncing: Boolean,
+  progressCompleted: Int,
+  progressTotal: Int,
+  progressLabel: String,
+  hasDownloadFolderPermission: Boolean,
   driveError: String?,
   statusMessage: String?,
   isBusy: Boolean,
@@ -969,16 +974,82 @@ private fun AudioDriveSyncCard(
       )
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "গুগল ড্রাইভ অডিও ও প্রশ্ন (অনলাইন)",
+          text = "গুগল ড্রাইভ অডিও ডাউনলোড (অনলাইন)",
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.Bold,
         )
         Text(
           text =
             statusMessage
-              ?: "সরাসরি গুগল ড্রাইভ ফোল্ডার যুক্ত আছে। অনলাইন থেকে সব প্রশ্ন ও অডিও ডাউনলোড করুন বা নতুন ফাইল এলে সিনক্রোনাইজ করুন।",
+              ?: "সরাসরি গুগল ড্রাইভ ফোল্ডার যুক্ত আছে। অনলাইন থেকে অডিও ডাউনলোড করুন বা নতুন ফাইল এলে সিনক্রোনাইজ করুন।",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          text =
+            if (hasDownloadFolderPermission) "সেভ ফোল্ডার পারমিশন: অনুমোদিত"
+            else "সেভ ফোল্ডার পারমিশন: ডাউনলোড চাপলে চাওয়া হবে",
+          style = MaterialTheme.typography.labelSmall,
+          color =
+            if (hasDownloadFolderPermission) spec.semantic.success
+            else MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.Medium,
+        )
+      }
+    }
+    if (isSyncBusy) {
+      Spacer(Modifier.height(8.dp))
+      val percentText =
+        if (progressTotal > 0) {
+          val pct =
+            ((progressCompleted.toFloat() / progressTotal.toFloat()) * 100f)
+              .toInt()
+              .coerceIn(0, 100)
+          "$pct% ($progressCompleted/$progressTotal)"
+        } else {
+          "স্ক্যান হচ্ছে…"
+        }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = progressLabel.ifBlank { "অডিও ডাউনলোড প্রস্তুতি চলছে…" },
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.weight(1f).testTag("audio_drive_progress_text"),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+          text = percentText,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+      Spacer(Modifier.height(4.dp))
+      if (progressTotal > 0) {
+        val fraction =
+          (progressCompleted.toFloat() / progressTotal.toFloat()).coerceIn(0f, 1f)
+        LinearProgressIndicator(
+          progress = { fraction },
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(8.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .testTag("audio_drive_progress"),
+          strokeCap = StrokeCap.Round,
+        )
+      } else {
+        LinearProgressIndicator(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(8.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .testTag("audio_drive_progress"),
+          strokeCap = StrokeCap.Round,
         )
       }
     }
@@ -1061,8 +1132,6 @@ private fun AudioChildFolderRow(
           text = folder.name,
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
         )
         Text(
           text =

@@ -229,9 +229,16 @@ class McqRepository(
   suspend fun syncPublicDriveLibrary(
     urlOrId: String = PublicDriveFolderClient.DEFAULT_PUBLIC_DRIVE_URL,
     onlyNewFiles: Boolean,
+    onScanProgress: (visitedFolders: Int, discoveredFiles: Int, currentFolderName: String) -> Unit = {
+      _,
+      _,
+      _,
+      ->
+    },
+    onProgress: (completed: Int, total: Int, currentFileName: String) -> Unit = { _, _, _ -> },
   ): DriveLibraryImportOutcome =
     withContext(Dispatchers.IO) {
-      val walk = driveClient.walkRecursive(urlOrId)
+      val walk = driveClient.walkRecursive(urlOrId, onFolderVisited = onScanProgress)
       val rootPrefix =
         walk.rootTitle.trim().takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList()
       val allJsonFiles =
@@ -249,15 +256,22 @@ class McqRepository(
 
       val items = mutableListOf<RawImportItem>()
       val downloadedIds = mutableListOf<String>()
-      for (file in targetFiles) {
-        val text = driveClient.downloadText(file.id) ?: continue
-        val dirSegments = file.pathSegments.dropLast(1)
-        val fileSegments = parseRelativePathSegments(file.name)
-        val fullSegments = rootPrefix + dirSegments + fileSegments
-        if (fullSegments.isNotEmpty()) {
-          items += RawImportItem(fullSegments, text)
-          downloadedIds += file.id
+      if (targetFiles.isNotEmpty()) {
+        onProgress(0, targetFiles.size, targetFiles.first().name)
+      }
+      targetFiles.forEachIndexed { idx, file ->
+        onProgress(idx, targetFiles.size, file.name)
+        val text = driveClient.downloadText(file.id)
+        if (text != null) {
+          val dirSegments = file.pathSegments.dropLast(1)
+          val fileSegments = parseRelativePathSegments(file.name)
+          val fullSegments = rootPrefix + dirSegments + fileSegments
+          if (fullSegments.isNotEmpty()) {
+            items += RawImportItem(fullSegments, text)
+            downloadedIds += file.id
+          }
         }
+        onProgress(idx + 1, targetFiles.size, file.name)
       }
       val label = walk.rootTitle.ifBlank { walk.rootFolderId }
       val importResult =

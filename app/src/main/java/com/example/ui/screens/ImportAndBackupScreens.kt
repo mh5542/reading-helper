@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,13 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
@@ -30,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -39,10 +41,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.McqQuestion
 import com.example.ui.components.AiPromptConstants
@@ -68,7 +74,11 @@ fun ImportScreen(
   onlineLibraryEnabled: Boolean = false,
   isOnlineDownloading: Boolean = false,
   isOnlineSyncing: Boolean = false,
+  onlineProgressCompleted: Int = 0,
+  onlineProgressTotal: Int = 0,
+  onlineProgressLabel: String = "",
   onlineStatusMessage: String? = null,
+  hasDownloadFolderPermission: Boolean = false,
   onOnlineDownload: () -> Unit = {},
   onOnlineSync: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -181,73 +191,148 @@ fun ImportScreen(
       borderColor =
         if (onlineLibraryEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
         else spec.semantic.borderSubtle,
+      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
       modifier = Modifier.fillMaxWidth().testTag("import_drive_card"),
     ) {
       Row(
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Icon(
           imageVector = Icons.Filled.CloudDownload,
           contentDescription = null,
           tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(18.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "অনলাইন লাইব্রেরি (Google Drive)",
-            style = MaterialTheme.typography.titleMedium,
+            text = "অনলাইন লাইব্রেরি",
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
           )
           Text(
             text =
               onlineStatusMessage
-                ?: "ড্রাইভ ফোল্ডারটি সরাসরি অ্যাপসে যুক্ত আছে। ক্লিক করলেই প্রশ্ন ও অডিও ডাউনলোড শুরু হবে এবং নতুন ফাইল এলে সিনক্রোনাইজের মাধ্যমে অটোমেটিক বাকি ফাইলগুলো ডাউনলোড হবে।",
+                ?: "গুগল ড্রাইভ যুক্ত আছে — এক ক্লিকে ডাউনলোড বা নতুন ফাইল সিনক্রোনাইজ করুন।",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          Text(
+            text =
+              if (hasDownloadFolderPermission) "সেভ ফোল্ডার পারমিশন: অনুমোদিত"
+              else "সেভ ফোল্ডার পারমিশন: ডাউনলোড চাপলে চাওয়া হবে",
+            style = MaterialTheme.typography.labelSmall,
+            color =
+              if (hasDownloadFolderPermission) spec.semantic.success
+              else MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Medium,
+          )
         }
       }
-      Spacer(Modifier.height(12.dp))
-      Button(
-        onClick = onOnlineDownload,
-        enabled = !isImporting && !isOnlineBusy,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("import_online_download_btn"),
-        shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
-      ) {
-        if (isOnlineDownloading) {
-          CircularProgressIndicator(
-            modifier = Modifier.size(18.dp),
-            strokeWidth = 2.dp,
-            color = MaterialTheme.colorScheme.onPrimary,
+      if (isOnlineBusy) {
+        Spacer(Modifier.height(8.dp))
+        val percentText =
+          if (onlineProgressTotal > 0) {
+            val pct =
+              ((onlineProgressCompleted.toFloat() / onlineProgressTotal.toFloat()) * 100f)
+                .toInt()
+                .coerceIn(0, 100)
+            "$pct% ($onlineProgressCompleted/$onlineProgressTotal)"
+          } else {
+            "স্ক্যান হচ্ছে…"
+          }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = onlineProgressLabel.ifBlank { "ডাউনলোড প্রস্তুতি চলছে…" },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f).testTag("import_online_progress_text"),
           )
           Spacer(Modifier.width(8.dp))
-          Text("ডাউনলোড হচ্ছে…")
+          Text(
+            text = percentText,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+        Spacer(Modifier.height(4.dp))
+        if (onlineProgressTotal > 0) {
+          val fraction =
+            (onlineProgressCompleted.toFloat() / onlineProgressTotal.toFloat()).coerceIn(0f, 1f)
+          LinearProgressIndicator(
+            progress = { fraction },
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape)
+                .testTag("import_online_progress"),
+            strokeCap = StrokeCap.Round,
+          )
         } else {
-          Icon(
-            imageVector = Icons.Filled.CloudDownload,
-            contentDescription = null,
+          LinearProgressIndicator(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape)
+                .testTag("import_online_progress"),
+            strokeCap = StrokeCap.Round,
           )
-          Spacer(Modifier.width(8.dp))
-          Text("অনলাইন থেকে ডাউনলোড করুন")
         }
       }
       Spacer(Modifier.height(8.dp))
-      FilledTonalButton(
-        onClick = onOnlineSync,
-        enabled = !isImporting && !isOnlineBusy,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("import_online_sync_btn"),
-        shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (isOnlineSyncing) {
-          CircularProgressIndicator(
-            modifier = Modifier.size(18.dp),
-            strokeWidth = 2.dp,
-          )
-          Spacer(Modifier.width(8.dp))
-          Text("সিনক্রোনাইজ হচ্ছে…")
-        } else {
-          Icon(Icons.Filled.Sync, contentDescription = null)
-          Spacer(Modifier.width(8.dp))
-          Text("সিনক্রোনাইজ")
+        Button(
+          onClick = onOnlineDownload,
+          enabled = !isImporting && !isOnlineBusy,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+          modifier =
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_online_download_btn"),
+          shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+        ) {
+          if (isOnlineDownloading) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(16.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("চলছে…", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          } else {
+            Icon(
+              imageVector = Icons.Filled.CloudDownload,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("ডাউনলোড করুন", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+        FilledTonalButton(
+          onClick = onOnlineSync,
+          enabled = !isImporting && !isOnlineBusy,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+          modifier =
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_online_sync_btn"),
+          shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
+        ) {
+          if (isOnlineSyncing) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(6.dp))
+            Text("সিঙ্ক হচ্ছে…", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          } else {
+            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("সিনক্রোনাইজ", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
         }
       }
     }

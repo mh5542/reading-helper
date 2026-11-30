@@ -285,8 +285,6 @@ private fun HierarchicalFolderRow(
           text = folder.name,
           style = MaterialTheme.typography.titleMedium,
           color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
         )
         Text(
           text =
@@ -294,8 +292,6 @@ private fun HierarchicalFolderRow(
             else "${folder.totalCount} questions · Tap to study file",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
         )
         LinearProgressIndicator(
           progress = { progress },

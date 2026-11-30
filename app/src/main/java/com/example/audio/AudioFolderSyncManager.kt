@@ -111,6 +111,7 @@ class AudioFolderSyncManager(
     persistedDriveAudioUrl: String = "",
     persistedDriveSourceUrl: String = "",
     preWalkedDriveResult: PublicDriveWalkResult? = null,
+    onProgress: (completed: Int, total: Int, currentFileName: String) -> Unit = { _, _, _ -> },
   ): AudioSyncResult =
     withContext(Dispatchers.IO) {
       val combinedQuestions =
@@ -238,8 +239,7 @@ class AudioFolderSyncManager(
       // 6. Legacy external Downloads directory on pre-Q
       scanLegacyExternalDownloads(manifestByKey, manifestByFileName, discoveredAudios)
 
-      var matchedCount = 0
-      var newlyImportedCount = 0
+      val resolvedItems = mutableListOf<Pair<DiscoveredAudio, Triple<String, String, String>>>()
       val processedPaths = HashSet<String>()
 
       for (audio in discoveredAudios) {
@@ -263,20 +263,30 @@ class AudioFolderSyncManager(
           }
 
         if (resolvedTarget != null) {
-          matchedCount++
-          val (textHash, cacheTag, ext) = resolvedTarget
-          val imported =
-            aiVoiceEngine.importExternalAudioToCache(
-              textHash = textHash,
-              cacheTag = cacheTag,
-              ext = ext,
-              refreshStatsNow = false,
-              openInputStream = audio.openStream,
-            )
-          if (imported) {
-            newlyImportedCount++
-          }
+          resolvedItems += audio to resolvedTarget
         }
+      }
+
+      val matchedCount = resolvedItems.size
+      var newlyImportedCount = 0
+      if (matchedCount > 0) {
+        onProgress(0, matchedCount, resolvedItems.first().first.fileName)
+      }
+      resolvedItems.forEachIndexed { idx, (audio, resolvedTarget) ->
+        onProgress(idx, matchedCount, audio.fileName)
+        val (textHash, cacheTag, ext) = resolvedTarget
+        val imported =
+          aiVoiceEngine.importExternalAudioToCache(
+            textHash = textHash,
+            cacheTag = cacheTag,
+            ext = ext,
+            refreshStatsNow = false,
+            openInputStream = audio.openStream,
+          )
+        if (imported) {
+          newlyImportedCount++
+        }
+        onProgress(idx + 1, matchedCount, audio.fileName)
       }
 
       if (newlyImportedCount > 0 || matchedCount > 0) {

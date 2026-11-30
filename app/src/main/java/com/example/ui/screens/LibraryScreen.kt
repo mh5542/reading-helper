@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
@@ -35,11 +34,8 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -80,8 +76,6 @@ fun LibraryScreen(
   onResumePausedSession: () -> Unit,
   onDiscardPausedSession: () -> Unit,
   onDismissBanner: () -> Unit,
-  onOnlineDownload: () -> Unit = {},
-  onOnlineSync: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val spec = LocalAppThemeSpec.current
@@ -191,7 +185,7 @@ fun LibraryScreen(
               style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.SemiBold,
               color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
+              maxLines = 3,
               overflow = TextOverflow.Ellipsis,
             )
           }
@@ -235,16 +229,6 @@ fun LibraryScreen(
           snapshot = paused,
           onResume = onResumePausedSession,
           onDiscard = onDiscardPausedSession,
-        )
-      }
-    }
-
-    if (scoped.isEmpty()) {
-      item {
-        OnlineLibrarySyncCard(
-          state = state,
-          onOnlineDownload = onOnlineDownload,
-          onOnlineSync = onOnlineSync,
         )
       }
     }
@@ -352,14 +336,6 @@ fun LibraryScreen(
           }
         }
       }
-
-      item {
-        OnlineLibrarySyncCard(
-          state = state,
-          onOnlineDownload = onOnlineDownload,
-          onOnlineSync = onOnlineSync,
-        )
-      }
     } else {
       item {
         ThemedCard(modifier = Modifier.fillMaxWidth()) {
@@ -389,7 +365,7 @@ fun LibraryScreen(
             Text(
               text =
                 if (isRoot) {
-                  "উপরে থেকে এক ক্লিকেই অনলাইন ডাউনলোড করুন, অথবা Import ট্যাব থেকে ফোন মেমোরির ফোল্ডার/JSON যুক্ত করুন।"
+                  "Import ট্যাব থেকে অনলাইন লাইব্রেরি বা ফোন মেমোরির ফোল্ডার/JSON যুক্ত করুন।"
                 } else {
                   "Choose another folder or file from the Folders tab, or import questions into this topic."
                 },
@@ -414,97 +390,6 @@ fun LibraryScreen(
             }
           }
         }
-      }
-    }
-  }
-}
-
-@Composable
-private fun OnlineLibrarySyncCard(
-  state: MainUiState,
-  onOnlineDownload: () -> Unit,
-  onOnlineSync: () -> Unit,
-) {
-  val spec = LocalAppThemeSpec.current
-  val isBusy = state.isOnlineDownloading || state.isOnlineSyncing
-  ThemedCard(
-    containerColor =
-      if (state.onlineLibraryEnabled) spec.semantic.tint else MaterialTheme.colorScheme.surface,
-    borderColor =
-      if (state.onlineLibraryEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-      else spec.semantic.borderSubtle,
-    modifier = Modifier.fillMaxWidth().testTag("online_library_card"),
-  ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Box(
-        modifier =
-          Modifier.size(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(spec.semantic.tint),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Filled.CloudDownload,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(21.dp),
-        )
-      }
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = "অনলাইন লাইব্রেরি",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-          text =
-            state.onlineLibraryStatusMessage
-              ?: "সরাসরি গুগল ড্রাইভ যুক্ত আছে। ক্লিক করলেই প্রশ্ন ও অডিও ডাউনলোড শুরু হবে; নতুন ফাইল এলে সিনক্রোনাইজ করুন।",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-    }
-    Spacer(Modifier.height(12.dp))
-    Button(
-      onClick = onOnlineDownload,
-      enabled = !isBusy && !state.isImporting,
-      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("online_download_btn"),
-      shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
-    ) {
-      if (state.isOnlineDownloading) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(18.dp),
-          strokeWidth = 2.dp,
-          color = MaterialTheme.colorScheme.onPrimary,
-        )
-        Spacer(Modifier.width(8.dp))
-        Text("ডাউনলোড হচ্ছে…")
-      } else {
-        Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("অনলাইন থেকে ডাউনলোড করুন")
-      }
-    }
-    Spacer(Modifier.height(8.dp))
-    FilledTonalButton(
-      onClick = onOnlineSync,
-      enabled = !isBusy && !state.isImporting,
-      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("online_sync_btn"),
-      shape = RoundedCornerShape(spec.layout.buttonCornerRadius),
-    ) {
-      if (state.isOnlineSyncing) {
-        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-        Spacer(Modifier.width(8.dp))
-        Text("সিনক্রোনাইজ হচ্ছে…")
-      } else {
-        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("সিনক্রোনাইজ")
       }
     }
   }
@@ -650,6 +535,13 @@ private fun LibraryHeroHeader(
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.85f),
           )
+          Text(
+            text = "Developed by Mehedi Hasan · WhatsApp: 01987338962",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.9f),
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.testTag("header_developer_credit"),
+          )
         }
       }
     }
@@ -762,6 +654,14 @@ private fun LibraryHeroHeader(
           text = subtitle,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = "Developed by Mehedi Hasan · WhatsApp: 01987338962",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.testTag("header_developer_credit"),
         )
       }
     }
@@ -886,6 +786,13 @@ private fun LibraryHeroHeader(
           text = subtitle,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          text = "Developed by Mehedi Hasan · WhatsApp: 01987338962",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.testTag("header_developer_credit"),
         )
         AnimatedVisibility(visible = spec.layout.headerVariant == HeaderVariant.EDITORIAL_SERIF) {
           HorizontalDivider(

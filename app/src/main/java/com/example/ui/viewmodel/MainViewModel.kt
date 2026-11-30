@@ -135,9 +135,13 @@ data class MainUiState(
   val persistedDriveAudioUrl: String = "",
   val isSyncingDriveAudio: Boolean = false,
   val driveAudioSyncError: String? = null,
+  val isAppReady: Boolean = false,
   val onlineLibraryEnabled: Boolean = false,
   val isOnlineDownloading: Boolean = false,
   val isOnlineSyncing: Boolean = false,
+  val onlineProgressCompleted: Int = 0,
+  val onlineProgressTotal: Int = 0,
+  val onlineProgressLabel: String = "",
   val onlineLibraryStatusMessage: String? = null,
   val audioSyncResult: AudioSyncResult? = null,
   val audioSyncStatusMessage: String? = null,
@@ -403,9 +407,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       }
     }
     viewModelScope.launch {
-      val savedPath = repository.savedPath.first()
-      _uiState.update { it.copy(currentPath = savedPath, audioBrowserPath = savedPath) }
-      restoreSessionIfUnpaused()
+      try {
+        val savedPath = repository.savedPath.first()
+        _uiState.update { it.copy(currentPath = savedPath, audioBrowserPath = savedPath) }
+        restoreSessionIfUnpaused()
+      } finally {
+        _uiState.update { it.copy(isAppReady = true) }
+      }
     }
     viewModelScope.launch {
       val savedUri = repository.sourceFolderUri.first()
@@ -811,6 +819,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       repository.setAudioFolderUri(uri.toString())
       refreshAudioFolderSync(silent = false, overrideAudioUri = uri.toString(), forceDriveScan = false)
+    }
+  }
+
+  fun notifyAwaitingDownloadFolderPermission() {
+    val msg = "ডাউনলোডের জন্য ফোল্ডার পারমিশন দিন (Downloads বেছে 'Allow' চাপুন)।"
+    _uiState.update {
+      it.copy(
+        statusBanner = msg,
+        onlineLibraryStatusMessage = msg,
+      )
+    }
+  }
+
+  fun notifyDownloadFolderPermissionDenied() {
+    val msg = "ডাউনলোডের জন্য ফোল্ডার পারমিশন দেওয়া হয়নি। ডাউনলোড করতে ফোল্ডার পারমিশন প্রয়োজন।"
+    _uiState.update {
+      it.copy(
+        statusBanner = msg,
+        onlineLibraryStatusMessage = msg,
+      )
+    }
+  }
+
+  fun linkAudioFolderAndRunPending(
+    uri: Uri,
+    runOnlineDownload: Boolean,
+    runOnlineSync: Boolean,
+    runBatchDownload: Boolean,
+  ) {
+    viewModelScope.launch {
+      repository.setAudioFolderUri(uri.toString())
+      when {
+        runOnlineDownload -> downloadOnlineLibrary()
+        runOnlineSync -> syncOnlineLibrary(silent = false)
+        runBatchDownload -> startBatchDownload()
+        else ->
+          refreshAudioFolderSync(
+            silent = false,
+            overrideAudioUri = uri.toString(),
+            forceDriveScan = false,
+          )
+      }
     }
   }
 
@@ -1673,6 +1723,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               isSyncingDriveSource = true,
               isSyncingDriveAudio = true,
               driveAudioSyncError = null,
+              onlineProgressCompleted = 0,
+              onlineProgressTotal = 0,
+              onlineProgressLabel = "ড্রাইভ ফোল্ডার স্ক্যান হচ্ছে…",
               onlineLibraryStatusMessage = progressMsg,
               statusBanner = progressMsg,
             )
@@ -1684,11 +1737,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               repository.syncPublicDriveLibrary(
                 urlOrId = activeUrl,
                 onlyNewFiles = incrementalOnly,
+                onScanProgress = { visited, files, folderName ->
+                  if (!silent) {
+                    _uiState.update { state ->
+                      state.copy(
+                        onlineProgressCompleted = 0,
+                        onlineProgressTotal = 0,
+                        onlineProgressLabel =
+                          if (folderName.isNotBlank()) {
+                            "ফোল্ডার স্ক্যান ($visited টি ফোল্ডার, $files টি ফাইল): $folderName"
+                          } else {
+                            "ফোল্ডার স্ক্যান ($visited টি ফোল্ডার, $files টি ফাইল)…"
+                          },
+                      )
+                    }
+                  }
+                },
+                onProgress = { completed, total, fileName ->
+                  if (!silent) {
+                    _uiState.update { state ->
+                      state.copy(
+                        onlineProgressCompleted = completed,
+                        onlineProgressTotal = total,
+                        onlineProgressLabel =
+                          if (total > 0) "প্রশ্ন ফাইল ($completed/$total): $fileName"
+                          else "ড্রাইভ ফোল্ডার স্ক্যান হচ্ছে…",
+                      )
+                    }
+                  }
+                },
               )
             val updatedQuestions = repository.allQuestions.first()
             val extTarget = _uiState.value.externalAudioTarget
             val audioUri = repository.audioFolderUri.first()
             val sourceUri = repository.sourceFolderUri.first()
+            if (!silent) {
+              _uiState.update { state ->
+                state.copy(
+                  onlineProgressCompleted = 0,
+                  onlineProgressTotal = 0,
+                  onlineProgressLabel = "অডিও ফাইল যাচাই ও ডাউনলোড হচ্ছে…",
+                )
+              }
+            }
             val audioRes =
               audioSyncManager.syncAudioFolders(
                 questions = updatedQuestions,
@@ -1698,6 +1789,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 persistedDriveAudioUrl = activeUrl,
                 persistedDriveSourceUrl = activeUrl,
                 preWalkedDriveResult = jsonOutcome.walkResult,
+                onProgress = { completed, total, fileName ->
+                  if (!silent) {
+                    _uiState.update { state ->
+                      state.copy(
+                        onlineProgressCompleted = completed,
+                        onlineProgressTotal = total,
+                        onlineProgressLabel =
+                          if (total > 0) "অডিও ডাউনলোড ($completed/$total): $fileName"
+                          else "অডিও ফাইল যাচাই হচ্ছে…",
+                      )
+                    }
+                  }
+                },
               )
             jsonOutcome to audioRes
           }
@@ -1727,6 +1831,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isOnlineSyncing = false,
                 isSyncingDriveSource = false,
                 isSyncingDriveAudio = false,
+                onlineProgressCompleted = 0,
+                onlineProgressTotal = 0,
+                onlineProgressLabel = "",
                 driveAudioSyncError = audioRes.driveError,
                 audioSyncResult = audioRes,
                 onlineLibraryStatusMessage =
@@ -1747,6 +1854,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isOnlineSyncing = false,
                 isSyncingDriveSource = false,
                 isSyncingDriveAudio = false,
+                onlineProgressCompleted = 0,
+                onlineProgressTotal = 0,
+                onlineProgressLabel = "",
                 driveAudioSyncError = if (silent) state.driveAudioSyncError else errMsg,
                 onlineLibraryStatusMessage =
                   if (silent) state.onlineLibraryStatusMessage else errMsg,

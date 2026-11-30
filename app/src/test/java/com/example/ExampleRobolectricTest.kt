@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsDisplayed
@@ -1150,21 +1151,17 @@ class ExampleRobolectricTest {
     }
 
   @Test
-  fun `import and audio screens show both phone memory and google drive folder options`() {
+  fun `import and audio screens show online library and drive options while library tab stays clean`() {
     composeRule.waitForIdle()
-    composeRule
-      .onNodeWithTag("library_lazy_column")
-      .performScrollToNode(hasTestTag("online_download_btn"))
-    composeRule.onNodeWithTag("online_download_btn").assertIsDisplayed()
-    composeRule
-      .onNodeWithTag("library_lazy_column")
-      .performScrollToNode(hasTestTag("online_sync_btn"))
-    composeRule.onNodeWithTag("online_sync_btn").assertIsDisplayed()
+    assertTrue(composeRule.onAllNodesWithTag("online_library_card").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeRule.onAllNodesWithTag("online_download_btn").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeRule.onAllNodesWithTag("online_sync_btn").fetchSemanticsNodes().isEmpty())
 
     composeRule.onNodeWithTag("nav_import").performClick()
     composeRule.waitForIdle()
 
     composeRule.onNodeWithTag("import_folder_btn").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("import_drive_card").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("import_online_download_btn").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("import_online_sync_btn").performScrollTo().assertIsDisplayed()
 
@@ -1590,5 +1587,341 @@ class ExampleRobolectricTest {
       topicDir.deleteRecursively()
       engine.clearPersistentCache()
       ttsHelper.shutdown()
+    }
+
+  @Test
+  fun `startup preloader displays developer credit whatsapp number and progress bar`() {
+    composeRule.activityRule.scenario.onActivity { activity ->
+      activity.setContent {
+        com.example.ui.theme.McqTrainerTheme {
+          StartupPreloaderOverlay()
+        }
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("startup_preloader").assertIsDisplayed()
+    composeRule.onNodeWithTag("preloader_progress").assertIsDisplayed()
+    composeRule.onNodeWithText("Developed by Mehedi Hasan").assertIsDisplayed()
+    composeRule.onNodeWithText("WhatsApp: 01987338962").assertIsDisplayed()
+  }
+
+  @Test
+  fun `folders screen shows full long json file name without ellipsis`() {
+    val longSubjectName =
+      "বাংলাদেশ_বিষয়াবলি_মুক্তিযুদ্ধ_সংবিধান_ও_প্রশাসন_অধ্যায়_১_বিস্তারিত"
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("nav_import").performClick()
+    composeRule.waitForIdle()
+
+    composeRule
+      .onNodeWithTag("paste_folder_input")
+      .performScrollTo()
+      .performTextReplacement(longSubjectName)
+    composeRule
+      .onNodeWithTag("paste_json_input")
+      .performScrollTo()
+      .performTextReplacement(
+        """[{"question":"প্রশ্ন ১?","options":["ক","খ","গ","ঘ"],"answer":0}]"""
+      )
+    composeRule.onNodeWithTag("save_pasted_json_btn").performScrollTo().performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      composeRule.onAllNodesWithTag("paste_feedback_text").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    composeRule.onNodeWithTag("nav_folders").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      composeRule.onAllNodesWithTag("folders_lazy_column").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule
+      .onNodeWithTag("folders_lazy_column")
+      .performScrollToNode(hasTestTag("folder_row_$longSubjectName"))
+    composeRule.onNodeWithTag("folder_row_$longSubjectName").assertIsDisplayed()
+    composeRule.onNodeWithText(longSubjectName).assertIsDisplayed()
+  }
+
+  @Test
+  fun `import and audio online download cards display progress indicator while active`() {
+    composeRule.activityRule.scenario.onActivity { activity ->
+      activity.setContent {
+        com.example.ui.theme.McqTrainerTheme {
+          com.example.ui.screens.ImportScreen(
+            isImporting = false,
+            persistedSourceFolderUri = "",
+            isSyncingSourceFolder = false,
+            statusBanner = null,
+            onBack = {},
+            onPickFolder = {},
+            onRefreshSourceFolder = {},
+            onPickZip = {},
+            onPickJsonFiles = {},
+            onImportRawJson = { _, _, _ -> },
+            onOpenAiHelper = {},
+            onlineLibraryEnabled = true,
+            isOnlineDownloading = true,
+            isOnlineSyncing = false,
+            onlineProgressCompleted = 2,
+            onlineProgressTotal = 5,
+            onlineProgressLabel = "প্রশ্ন ফাইল (2/5): History.json",
+            onlineStatusMessage = "অনলাইন থেকে ডাউনলোড শুরু হয়েছে…",
+          )
+        }
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("import_online_progress").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("import_online_progress_text").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("প্রশ্ন ফাইল (2/5): History.json").assertIsDisplayed()
+  }
+
+  @Test
+  fun `drive json and audio sync emit incremental progress updates`() =
+    kotlinx.coroutines.test.runTest {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val db = com.example.data.local.AppDatabase.getInstance(context)
+      val prefs = com.example.data.local.PreferencesManager(context)
+      prefs.setSyncedDriveJsonFileIds(emptySet())
+      val ttsHelper = com.example.tts.TtsHelper(context)
+      val engine = ttsHelper.aiVoiceEngine
+      engine.clearPersistentCache()
+
+      val transport =
+        object : com.example.drive.DriveHttpTransport {
+          override fun fetchText(url: String): com.example.drive.DriveTextResponse =
+            when {
+              url.contains("1ProgressDriveFolder999") ->
+                com.example.drive.DriveTextResponse(
+                  200,
+                  "text/html",
+                  url,
+                  """
+                  <html><head><title>ProgressTest - Google Drive</title></head><body>
+                    <div class="flip-entry">
+                      <a href="https://drive.google.com/file/d/1ProgJsonA/view">
+                        <div class="flip-entry-title">PartA.json</div>
+                      </a>
+                    </div>
+                    <div class="flip-entry">
+                      <a href="https://drive.google.com/file/d/1ProgJsonB/view">
+                        <div class="flip-entry-title">PartB.json</div>
+                      </a>
+                    </div>
+                    <div class="flip-entry">
+                      <a href="https://drive.google.com/file/d/1ProgAudioA/view">
+                        <div class="flip-entry-title">001_1_প্রশ্ন_ক.mp3</div>
+                      </a>
+                    </div>
+                  </body></html>
+                  """.trimIndent(),
+                )
+              url.contains("1ProgJsonA") ->
+                com.example.drive.DriveTextResponse(
+                  200,
+                  "application/json",
+                  url,
+                  """[{"question":"ক?","options":["১","২","৩","৪"],"answer":0}]""",
+                )
+              url.contains("1ProgJsonB") ->
+                com.example.drive.DriveTextResponse(
+                  200,
+                  "application/json",
+                  url,
+                  """[{"question":"খ?","options":["১","২","৩","৪"],"answer":1}]""",
+                )
+              else -> com.example.drive.DriveTextResponse(404, "text/html", url, "Not Found")
+            }
+
+          override fun openStream(url: String): com.example.drive.DriveStreamResponse =
+            if (url.contains("1ProgAudioA")) {
+              com.example.drive.DriveStreamResponse(
+                200,
+                "audio/mpeg",
+                url,
+                java.io.ByteArrayInputStream(ByteArray(128) { 3 }),
+              )
+            } else {
+              com.example.drive.DriveStreamResponse(
+                404,
+                "text/html",
+                url,
+                java.io.ByteArrayInputStream(ByteArray(0)),
+              )
+            }
+        }
+
+      val driveClient = com.example.drive.PublicDriveFolderClient(transport)
+      val repo = com.example.data.repository.McqRepository(context, db.mcqDao(), prefs, driveClient)
+      val syncManager =
+        com.example.audio.AudioFolderSyncManager(context, engine, ttsHelper, driveClient)
+
+      val jsonProgress = mutableListOf<Triple<Int, Int, String>>()
+      val outcome =
+        repo.syncPublicDriveLibrary(
+          urlOrId = "https://drive.google.com/drive/folders/1ProgressDriveFolder999",
+          onlyNewFiles = false,
+          onProgress = { c, t, name -> jsonProgress += Triple(c, t, name) },
+        )
+      assertTrue(jsonProgress.any { it.first == 1 && it.second == 2 && it.third == "PartA.json" })
+      assertTrue(jsonProgress.any { it.first == 2 && it.second == 2 && it.third == "PartB.json" })
+
+      val qs = db.mcqDao().getQuestionsByExactPath("ProgressTest/PartA").map {
+        com.example.data.local.RoomJsonMapper.toDomain(it)
+      }
+      val audioProgress = mutableListOf<Triple<Int, Int, String>>()
+      val audioRes =
+        syncManager.syncAudioFolders(
+          questions = qs,
+          externalTarget = null,
+          persistedAudioFolderUri = "",
+          preWalkedDriveResult = outcome.walkResult,
+          onProgress = { c, t, name -> audioProgress += Triple(c, t, name) },
+        )
+      assertEquals(1, audioRes.newlyImportedCount)
+      assertTrue(audioProgress.any { it.first == 1 && it.second == 1 })
+
+      db.mcqDao().deleteByPathPrefix("ProgressTest", "ProgressTest/%")
+      prefs.setSyncedDriveJsonFileIds(emptySet())
+      prefs.setOnlineLibraryEnabled(false)
+      engine.clearPersistentCache()
+      ttsHelper.shutdown()
+    }
+
+  @Test
+  fun `home library mcq trainer header displays developer credit and whatsapp number`() {
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("header_developer_credit").assertIsDisplayed()
+    composeRule.onNodeWithText("Developed by Mehedi Hasan · WhatsApp: 01987338962").assertIsDisplayed()
+  }
+
+  @Test
+  fun `tapping online download without folder permission opens folder permission prompt`() {
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("nav_import").performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("import_online_download_btn").performScrollTo().performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      composeRule.onAllNodesWithTag("download_folder_permission_dialog").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithTag("download_folder_permission_dialog").assertIsDisplayed()
+    composeRule.onNodeWithText("ডাউনলোড ফোল্ডার পারমিশন").assertIsDisplayed()
+    composeRule.onNodeWithTag("confirm_folder_permission_btn").assertIsDisplayed()
+    composeRule.onNodeWithTag("cancel_folder_permission_btn").performClick()
+    composeRule.waitForIdle()
+    assertTrue(
+      composeRule.onAllNodesWithTag("download_folder_permission_dialog").fetchSemanticsNodes().isEmpty()
+    )
+  }
+
+  @Test
+  fun `drive scan progress reports subfolder visits and import card shows percentage progress`() =
+    kotlinx.coroutines.test.runTest {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val db = com.example.data.local.AppDatabase.getInstance(context)
+      val prefs = com.example.data.local.PreferencesManager(context)
+      prefs.setSyncedDriveJsonFileIds(emptySet())
+
+      val transport =
+        object : com.example.drive.DriveHttpTransport {
+          override fun fetchText(url: String): com.example.drive.DriveTextResponse =
+            when {
+              url.contains("1ScanRootFolder123") ->
+                com.example.drive.DriveTextResponse(
+                  200,
+                  "text/html",
+                  url,
+                  """
+                  <html><head><title>ScanRoot - Google Drive</title></head><body>
+                    <div class="flip-entry">
+                      <a href="https://drive.google.com/drive/folders/1ScanSubFolder456">
+                        <div class="flip-entry-title">Science</div>
+                      </a>
+                    </div>
+                  </body></html>
+                  """.trimIndent(),
+                )
+              url.contains("1ScanSubFolder456") ->
+                com.example.drive.DriveTextResponse(
+                  200,
+                  "text/html",
+                  url,
+                  """
+                  <html><head><title>Science - Google Drive</title></head><body>
+                    <div class="flip-entry">
+                      <a href="https://drive.google.com/file/d/1ScanJson789/view">
+                        <div class="flip-entry-title">Physics.json</div>
+                      </a>
+                    </div>
+                  </body></html>
+                  """.trimIndent(),
+                )
+              url.contains("1ScanJson789") ->
+                com.example.drive.DriveTextResponse(
+                  200,
+                  "application/json",
+                  url,
+                  """[{"question":"বলের একক কী?","options":["নিউটন","জুল","ওয়াট","প্যাসকেল"],"answer":0}]""",
+                )
+              else -> com.example.drive.DriveTextResponse(404, "text/html", url, "Not Found")
+            }
+
+          override fun openStream(url: String): com.example.drive.DriveStreamResponse =
+            com.example.drive.DriveStreamResponse(
+              404,
+              "text/html",
+              url,
+              java.io.ByteArrayInputStream(ByteArray(0)),
+            )
+        }
+
+      val driveClient = com.example.drive.PublicDriveFolderClient(transport)
+      val repo = com.example.data.repository.McqRepository(context, db.mcqDao(), prefs, driveClient)
+      val scanEvents = mutableListOf<Triple<Int, Int, String>>()
+
+      try {
+        val outcome =
+          repo.syncPublicDriveLibrary(
+            urlOrId = "https://drive.google.com/drive/folders/1ScanRootFolder123",
+            onlyNewFiles = false,
+            onScanProgress = { visited, files, name -> scanEvents += Triple(visited, files, name) },
+          )
+
+        assertEquals(1, outcome.newJsonFilesDownloaded)
+        assertTrue(scanEvents.any { it.third == "ScanRoot" })
+        assertTrue(scanEvents.any { it.third == "Science" && it.second >= 1 })
+
+        composeRule.activityRule.scenario.onActivity { activity ->
+          activity.setContent {
+            com.example.ui.theme.McqTrainerTheme {
+              com.example.ui.screens.ImportScreen(
+                isImporting = false,
+                persistedSourceFolderUri = "",
+                isSyncingSourceFolder = false,
+                statusBanner = null,
+                onBack = {},
+                onPickFolder = {},
+                onRefreshSourceFolder = {},
+                onPickZip = {},
+                onPickJsonFiles = {},
+                onImportRawJson = { _, _, _ -> },
+                onOpenAiHelper = {},
+                onlineLibraryEnabled = true,
+                isOnlineDownloading = true,
+                isOnlineSyncing = false,
+                onlineProgressCompleted = 2,
+                onlineProgressTotal = 5,
+                onlineProgressLabel = "প্রশ্ন ফাইল (2/5): Physics.json",
+                onlineStatusMessage = "ডাউনলোড হচ্ছে…",
+              )
+            }
+          }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("import_online_progress").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("40% (2/5)").assertIsDisplayed()
+      } finally {
+        db.mcqDao().deleteByPathPrefix("ScanRoot", "ScanRoot/%")
+        prefs.setSyncedDriveJsonFileIds(emptySet())
+        prefs.setOnlineLibraryEnabled(false)
+      }
     }
 }

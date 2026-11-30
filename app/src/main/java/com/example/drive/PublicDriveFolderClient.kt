@@ -346,6 +346,12 @@ class PublicDriveFolderClient(
   fun walkRecursive(
     rootUrlOrId: String,
     maxDepth: Int = 8,
+    onFolderVisited: (visitedFolders: Int, discoveredFiles: Int, currentFolderName: String) -> Unit = {
+      _,
+      _,
+      _,
+      ->
+    },
   ): PublicDriveWalkResult {
     val rootId =
       extractFolderId(rootUrlOrId)
@@ -357,6 +363,7 @@ class PublicDriveFolderClient(
     val rootTitle = rootListing.folderTitle
     val visitedFolders = HashSet<String>().apply { add(rootId) }
     val discoveredFiles = mutableListOf<PublicDriveFile>()
+    onFolderVisited(visitedFolders.size, discoveredFiles.size, rootTitle)
 
     data class QueueNode(
       val listing: PublicDriveListing,
@@ -377,12 +384,14 @@ class PublicDriveFolderClient(
 
     while (queue.isNotEmpty()) {
       val node = queue.removeFirst()
+      var filesInThisNode = 0
       for (entry in node.listing.entries) {
         when (entry.type) {
           DriveEntryType.FOLDER -> {
             if (node.depth < maxDepth && visitedFolders.add(entry.id)) {
               val subListing = listFolder(entry.id)
               val folderName = subListing.folderTitle.ifBlank { entry.name }
+              onFolderVisited(visitedFolders.size, discoveredFiles.size, folderName)
               queue.addLast(
                 QueueNode(
                   listing = subListing,
@@ -394,6 +403,7 @@ class PublicDriveFolderClient(
             }
           }
           DriveEntryType.FILE -> {
+            filesInThisNode++
             discoveredFiles +=
               PublicDriveFile(
                 id = entry.id,
@@ -403,6 +413,9 @@ class PublicDriveFolderClient(
               )
           }
         }
+      }
+      if (filesInThisNode > 0 && node.parentFolderName.isNotBlank()) {
+        onFolderVisited(visitedFolders.size, discoveredFiles.size, node.parentFolderName)
       }
     }
 
